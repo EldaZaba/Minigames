@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/x-icon" href="../assets/favicon/favicon.ico" />
+  <title>Panelák - Mě to nebaví CZ</title>
+  <meta name="description" content="3D hra zdarma v prohlížeči: skládejte patra na sebe a postavte nejvyšší panelák v Česku." />
+  <link rel="canonical" href="https://www.metonebavi.cz/games/panelak.html" />
+  <link rel="stylesheet" href="../assets/theme.css" />
+  <link rel="stylesheet" href="../assets/stage.css" />
+  <script src="../assets/theme.js" defer></script>
+</head>
+<body class="game-page stage-page">
+  <header>
+    <h1 class="hero-title">Panelák</h1>
+    <p class="hero-subtitle">Usazujte patra přesně na sebe. Co přečnívá, to spadne.</p>
+  </header>
+
+  <div class="stage" id="stage" role="application" aria-label="Panelák, 3D skládání pater">
+    <div class="stage-hud">
+      <div class="stage-chip"><span id="floors">0</span>. patro · <span id="meters">0</span> m</div>
+      <div class="stage-chip">Rekord: <span id="best">0</span>. patro</div>
+    </div>
+    <div class="stage-toast" id="toast" role="status"></div>
+    <div class="stage-overlay" id="overlay">
+      <div class="stage-card">
+        <h2 id="cardTitle">Jeřáb čeká</h2>
+        <p id="cardText">Klepnutím nebo mezerníkem usadíte patro. Tři přesná usazení po sobě dům zase rozšíří.</p>
+        <button class="btn" id="btnStart">Začít stavět</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage-tools">
+    <button class="btn btn-secondary" id="btnMute"></button>
+    <p class="hint">Klepnutí, mezerník nebo Enter</p>
+  </div>
+  <a href="../games.html" class="link-back">Zpět na výběr her</a>
+
+  <script src="../assets/vendor/three.min.js"></script>
+  <script src="../assets/gamekit.js"></script>
+  <script>
+    const $ = id => document.getElementById(id);
+    const stage = $('stage');
+    const toast = Kit.toaster($('toast'));
+    const renderer = Kit.renderer(stage);
+
+    const FLOOR_H = 0.72;          // výška patra ve scéně
+    const FLOOR_M = 2.8;           // výška patra v metrech
+    const BASE = 3.4;              // půdorys prvního patra
+    const PERFECT = 0.13;          // tolerance přesného usazení
+    const PAINT = ['#f3c98b', '#e99a7c', '#9ec5b4', '#f0e2c0', '#8fb3cc', '#d9a5b3', '#c3cf93'];
+    const LANDMARKS = [
+      [6, 'žirafa'], [38, 'socha Krista v Riu'], [57, 'šikmá věž v Pise'], [66, 'Petřínská rozhledna'],
+      [93, 'Socha Svobody'], [103, 'katedrála sv. Víta'], [111, 'brněnská AZ Tower'],
+      [216, 'Žižkovská věž'], [330, 'Eiffelova věž'],
+    ];
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
+    const hemi = new THREE.HemisphereLight('#ffffff', '#b59f88', 1.7);
+    const sun = new THREE.DirectionalLight('#fff1d6', 2.2);
+    sun.position.set(-4, 12, 9);
+    scene.add(hemi, sun);
+
+    /* --- Fasáda: jedna okenní osa, opakovaná podle šířky patra --- */
+    function bayTexture(night) {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 128;
+      const g = c.getContext('2d');
+      g.fillStyle = night ? '#000' : '#fff';
+      g.fillRect(0, 0, 256, 128);
+      for (let i = 0; i < 2; i++) {
+        const x = i * 128;
+        if (night) {
+          g.fillStyle = i ? '#3a2a10' : '#ffc861';
+          g.fillRect(x + 26, 30, 76, 62);
+        } else {
+          g.fillStyle = '#fdfdfd'; g.fillRect(x + 20, 24, 88, 74);
+          g.fillStyle = '#4d6577'; g.fillRect(x + 26, 30, 34, 62); g.fillRect(x + 66, 30, 36, 62);
+          g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(x + 26, 30, 34, 18);
+          g.fillStyle = 'rgba(60,40,30,.28)'; g.fillRect(x + 16, 98, 96, 6);
+          g.fillStyle = 'rgba(60,40,30,.22)'; g.fillRect(x, 0, 3, 128);
+        }
+      }
+      if (!night) { g.fillStyle = 'rgba(60,40,30,.3)'; g.fillRect(0, 0, 256, 5); }
+      const t = new THREE.CanvasTexture(c);
+      t.wrapS = THREE.RepeatWrapping;
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      return t;
+    }
+    const dayTex = bayTexture(false);
+    const nightTex = bayTexture(true);
+    const facades = PAINT.map(color => new THREE.MeshStandardMaterial({
+      color, map: dayTex, emissiveMap: nightTex, emissive: '#ffffff', emissiveIntensity: 0, roughness: 0.9,
+    }));
+    const slabs = PAINT.map(color => new THREE.MeshStandardMaterial({
+      color: new THREE.Color(color).multiplyScalar(0.82), roughness: 1,
+    }));
+
+    function floorMesh(w, d, index) {
+      const geo = new THREE.BoxGeometry(w, FLOOR_H, d);
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < 24; i++) {
+        const face = Math.floor(i / 4);
+        if (face < 2) uv.setX(i, uv.getX(i) * d / 1.7);
+        if (face > 3) uv.setX(i, uv.getX(i) * w / 1.7);
+      }
+      const f = facades[index % PAINT.length];
+      const s = slabs[index % PAINT.length];
+      return new THREE.Mesh(geo, [f, f, s, s, f, f]);
+    }
+
+    /* --- Okolí --- */
+    const flat = color => new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true });
+    const town = new THREE.Group();
+    scene.add(town);
+    {
+      const ground = new THREE.Mesh(new THREE.CylinderGeometry(9, 8, 1.4, 40), flat('#7fae62'));
+      ground.position.y = -0.7;
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.12, 5.2), flat('#b9b2a6'));
+      pad.position.y = 0.03;
+      const road = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.06, 15.4), flat('#5c5f66'));
+      road.position.set(4.4, 0.02, 0);
+      town.add(ground, pad, road);
+      const spots = [[-5, 4], [-6.6, 1], [-4.6, -4.8], [1, 6.6], [-2, 6.8], [6.8, 3], [6.8, -2], [2, -6.4], [-6.8, -2]];
+      spots.forEach(([x, z], i) => {
+        const tree = new THREE.Group();
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.6, 6), flat('#7a5236'));
+        trunk.position.y = 0.3;
+        const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6 + (i % 3) * 0.12, 0), flat(i % 2 ? '#4f8a4a' : '#689f4e'));
+        crown.position.y = 1.05;
+        tree.add(trunk, crown);
+        tree.position.set(x, 0, z);
+        town.add(tree);
+      });
+      ['#c94f3d', '#e8b04a', '#3f7cac'].forEach((color, i) => {
+        const car = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.3, 1.1), flat(color));
+        body.position.y = 0.25;
+        const cab = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.25, 0.55), flat('#dfe9ee'));
+        cab.position.y = 0.5;
+        car.add(body, cab);
+        car.position.set(4.1 + (i % 2) * 0.6, 0.03, -4 + i * 3.6);
+        town.add(car);
+      });
+    }
+    const clouds = new THREE.Group();
+    scene.add(clouds);
+    const cloudMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, transparent: true, opacity: 0.92 });
+    for (let i = 0; i < 16; i++) {
+      const cloud = new THREE.Group();
+      for (let k = 0; k < 4; k++) {
+        const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(0.7 + Math.random() * 0.5, 1), cloudMat);
+        puff.position.set(k * 0.8 - 1.2, Math.random() * 0.3, Math.random() * 0.5);
+        cloud.add(puff);
+      }
+      const side = i % 2 ? 1 : -1;
+      const spread = 6 + Math.random() * 5;
+      cloud.position.set(side * spread - 8, 9 + i * 2.1, -side * spread - 8);
+      cloud.userData.v = 0.1 + Math.random() * 0.25;
+      clouds.add(cloud);
+    }
+    const stars = (() => {
+      const pts = [];
+      for (let i = 0; i < 320; i++) pts.push((Math.random() - 0.5) * 40, (Math.random() - 0.5) * 24, -120);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const mat = new THREE.PointsMaterial({ color: '#ffffff', size: 2.4, sizeAttenuation: false, transparent: true, opacity: 0 });
+      const mesh = new THREE.Points(geo, mat);
+      camera.add(mesh);
+      scene.add(camera);
+      return mesh;
+    })();
+
+    /* --- Jeřáb --- */
+    const crane = new THREE.Group();
+    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 30, 5), flat('#2c2f36'));
+    cable.position.y = 15.9;
+    const hook = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.45, 4), flat('#f0a92e'));
+    hook.position.y = 0.75;
+    crane.add(cable, hook);
+    crane.visible = false;
+    scene.add(crane);
+
+    /* --- Stav hry --- */
+    let state = 'ready';
+    let tower = [];       // { mesh, x, z, w, d }
+    let falling = [];
+    let rings = [];
+    let moving = null;
+    let combo = 0;
+    let camY = 1.5;
+    let zoom = 1;
+    let landmark = 0;
+    let viewW = 1, viewH = 1;
+
+    const floorsBuilt = () => tower.length - 1;
+    const topY = () => tower.length * FLOOR_H;
+
+    function clearTower() {
+      [...tower.map(t => t.mesh), ...falling.map(f => f.mesh), ...rings.map(r => r.mesh), moving && moving.mesh]
+        .filter(Boolean).forEach(mesh => { scene.remove(mesh); mesh.geometry.dispose(); });
+      tower = []; falling = []; rings = []; moving = null;
+    }
+
+    function place(x, z, w, d) {
+      const mesh = floorMesh(w, d, tower.length);
+      mesh.position.set(x, tower.length * FLOOR_H + FLOOR_H / 2 + 0.09, z);
+      scene.add(mesh);
+      tower.push({ mesh, x, z, w, d });
+    }
+
+    function spawn() {
+      const last = tower[tower.length - 1];
+      const axis = tower.length % 2 ? 'x' : 'z';
+      const mesh = floorMesh(last.w, last.d, tower.length);
+      moving = { mesh, axis, t: 0, w: last.w, d: last.d, x: last.x, z: last.z };
+      moving.speed = 1.15 + Math.min(floorsBuilt() * 0.028, 1.5);
+      scene.add(mesh);
+      crane.visible = true;
+      moveCrane(0);
+    }
+
+    function moveCrane(dt) {
+      moving.t += dt * moving.speed;
+      const last = tower[tower.length - 1];
+      moving[moving.axis] = last[moving.axis] - Math.cos(moving.t) * 4.6;
+      moving.mesh.position.set(moving.x, tower.length * FLOOR_H + FLOOR_H / 2 + 0.09, moving.z);
+      crane.position.copy(moving.mesh.position);
+    }
+
+    function start() {
+      clearTower();
+      combo = 0; landmark = 0; zoom = 1; camY = 1.5;
+      place(0, 0, BASE, BASE);
+      spawn();
+      state = 'play';
+      $('overlay').hidden = true;
+      updateHud();
+    }
+
+    function updateHud() {
+      const n = Math.max(0, floorsBuilt());
+      $('floors').textContent = n;
+      $('meters').textContent = Math.round(n * FLOOR_M);
+      $('best').textContent = Kit.best.get('panelak');
+    }
+
+    function dropPiece(x, z, w, d, dirX, dirZ) {
+      const mesh = floorMesh(w, d, tower.length);
+      mesh.position.set(x, tower.length * FLOOR_H + FLOOR_H / 2 + 0.09, z);
+      scene.add(mesh);
+      falling.push({ mesh, vy: 0, dirX, dirZ });
+    }
+
+    function drop() {
+      if (state !== 'play' || !moving) return;
+      const last = tower[tower.length - 1];
+      const m = moving;
+      const size = m.axis === 'x' ? 'w' : 'd';
+      const delta = m[m.axis] - last[m.axis];
+      const overlap = last[size] - Math.abs(delta);
+      scene.remove(m.mesh);
+      m.mesh.geometry.dispose();
+      moving = null;
+      crane.visible = false;
+
+      if (overlap <= 0.02) {
+        dropPiece(m.x, m.z, m.w, m.d, m.axis === 'x' ? Math.sign(delta) : 0, m.axis === 'z' ? Math.sign(delta) : 0);
+        finish();
+        return;
+      }
+      if (Math.abs(delta) < PERFECT) {
+        combo++;
+        let { w, d } = last;
+        if (combo >= 3) { w = Math.min(BASE, w + 0.22); d = Math.min(BASE, d + 0.22); }
+        place(last.x, last.z, w, d);
+        ring(last.x, last.z, w, d);
+        Kit.tone(392 * Math.pow(2, Math.min(combo, 12) / 12), 0.3, 'triangle', 0.16);
+        toast(combo >= 3 ? `Přesně ×${combo}, dům se rozšiřuje` : 'Přesně!', 900);
+      } else {
+        combo = 0;
+        const dir = Math.sign(delta);
+        const center = last[m.axis] + delta / 2;
+        const cut = Math.abs(delta);
+        const cutCenter = center + dir * (overlap / 2 + cut / 2);
+        if (m.axis === 'x') {
+          dropPiece(cutCenter, m.z, cut, m.d, dir, 0);
+          place(center, m.z, overlap, m.d);
+        } else {
+          dropPiece(m.x, cutCenter, m.w, cut, 0, dir);
+          place(m.x, center, m.w, overlap);
+        }
+        Kit.tone(150, 0.12, 'square', 0.07);
+      }
+      const height = floorsBuilt() * FLOOR_M;
+      while (landmark < LANDMARKS.length && height >= LANDMARKS[landmark][0]) {
+        toast(`Už jste výš než ${LANDMARKS[landmark][1]}`, 2200);
+        landmark++;
+      }
+      updateHud();
+      spawn();
+    }
+
+    function ring(x, z, w, d) {
+      const geo = new THREE.EdgesGeometry(new THREE.BoxGeometry(w + 0.1, 0.02, d + 0.1));
+      const mesh = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true }));
+      mesh.position.set(x, topY() - FLOOR_H + 0.1, z);
+      scene.add(mesh);
+      rings.push({ mesh, life: 1 });
+    }
+
+    function finish() {
+      state = 'over';
+      const n = floorsBuilt();
+      const record = Kit.best.submit('panelak', n);
+      Kit.tone(110, 0.5, 'sawtooth', 0.1);
+      updateHud();
+      const passed = LANDMARKS.filter(([h]) => n * FLOOR_M >= h).pop();
+      $('cardTitle').textContent = record ? `Rekord: ${n}. patro` : `Zkolaudováno: ${n}. patro`;
+      $('cardText').textContent = `Váš panelák měří ${Math.round(n * FLOOR_M)} metrů. ` +
+        (passed ? `Přerostli jste: ${passed[1]}.` : 'Zatím je to spíš garáž.');
+      $('btnStart').textContent = 'Stavět znovu';
+      $('overlay').style.alignItems = 'flex-end';     // ať je vidět celý dům
+      $('overlay').style.background = 'none';
+      setTimeout(() => { if (state === 'over') $('overlay').hidden = false; }, 1700);
+    }
+
+    /* --- Obloha podle výšky --- */
+    const SKY = [[0, '#a9d8ee'], [18, '#c9dcea'], [34, '#f3b48a'], [48, '#7a5a86'], [64, '#1d2547'], [100, '#0a0e20']]
+      .map(([n, c]) => [n, new THREE.Color(c)]);
+    const skyNow = new THREE.Color(SKY[0][1]);
+    const skyTarget = new THREE.Color();
+    scene.background = skyNow;
+    function updateSky(dt) {
+      const n = Math.max(0, tower.length - 1);
+      let i = 0;
+      while (i < SKY.length - 2 && n > SKY[i + 1][0]) i++;
+      const k = Kit.clamp((n - SKY[i][0]) / (SKY[i + 1][0] - SKY[i][0]), 0, 1);
+      skyTarget.copy(SKY[i][1]).lerp(SKY[i + 1][1], k);
+      skyNow.lerp(skyTarget, Math.min(1, dt * 1.5));
+      const night = Kit.clamp((n - 36) / 24, 0, 1);
+      facades.forEach(f => { f.emissiveIntensity = night * 1.1; });
+      hemi.intensity = 1.7 - night * 0.9;
+      sun.intensity = 2.2 - night * 1.5;
+      stars.material.opacity = night;
+      cloudMat.opacity = 0.92 - night * 0.6;
+    }
+
+    function updateCamera(dt) {
+      const over = state === 'over';
+      const target = over ? topY() / 2 : Math.max(1.5, topY() - 0.4);
+      camY += (target - camY) * Math.min(1, dt * 3);
+      const aspect = viewW / viewH;
+      const base = Math.max(5.2, 5.4 / aspect);
+      const wanted = over ? Math.max(1, (topY() * 0.62 + 2) / base) : 1;
+      zoom += (wanted - zoom) * Math.min(1, dt * 2.5);
+      const half = base * zoom;
+      camera.left = -half * aspect; camera.right = half * aspect;
+      camera.top = half; camera.bottom = -half;
+      camera.position.set(60, camY + 50, 60);
+      camera.lookAt(0, camY, 0);
+      stars.scale.set(zoom, zoom, 1);
+      camera.updateProjectionMatrix();
+    }
+
+    let prev = performance.now();
+    function frame(now) {
+      const dt = Math.min(0.05, (now - prev) / 1000);
+      prev = now;
+      if (moving && state === 'play') moveCrane(dt);
+      falling = falling.filter(f => {
+        f.vy -= 16 * dt;
+        f.mesh.position.x += f.dirX * 1.6 * dt;
+        f.mesh.position.z += f.dirZ * 1.6 * dt;
+        f.mesh.position.y += f.vy * dt;
+        f.mesh.rotation.z -= f.dirX * 2 * dt;
+        f.mesh.rotation.x += f.dirZ * 2 * dt;
+        if (f.mesh.position.y > camY - 40) return true;
+        scene.remove(f.mesh); f.mesh.geometry.dispose();
+        return false;
+      });
+      rings = rings.filter(r => {
+        r.life -= dt * 1.8;
+        r.mesh.scale.setScalar(1 + (1 - r.life) * 0.35);
+        r.mesh.material.opacity = Math.max(0, r.life);
+        if (r.life > 0) return true;
+        scene.remove(r.mesh); r.mesh.geometry.dispose();
+        return false;
+      });
+      clouds.children.forEach(c => {
+        c.position.x += c.userData.v * dt; c.position.z -= c.userData.v * dt;
+        if (c.position.x > 14) { c.position.x -= 34; c.position.z += 34; }
+      });
+      updateSky(dt);
+      updateCamera(dt);
+      renderer.render(scene, camera);
+      requestAnimationFrame(frame);
+    }
+
+    Kit.onResize(stage, (w, h) => { viewW = w; viewH = h; renderer.setSize(w, h, false); });
+    Kit.muteButton($('btnMute'));
+    $('btnStart').addEventListener('click', event => { event.stopPropagation(); start(); });
+    stage.addEventListener('pointerdown', event => {
+      if (event.target.closest('.stage-overlay')) return;
+      drop();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.repeat || (event.key !== ' ' && event.key !== 'Enter')) return;
+      if (event.target.closest('button, a, select')) return;
+      event.preventDefault();
+      if (state === 'play') drop();
+      else if (!$('overlay').hidden) start();
+    });
+
+    place(0, 0, BASE, BASE);
+    for (let i = 0; i < 4; i++) place(0, 0, BASE, BASE);
+    updateHud();
+    $('floors').textContent = 0; $('meters').textContent = 0;
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

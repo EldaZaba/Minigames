@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/x-icon" href="../assets/favicon/favicon.ico" />
+  <title>Od oka - Mě to nebaví CZ</title>
+  <meta name="description" content="Máte dobré oko? Osm zkoušek odhadu bez pravítka, stopek a kalkulačky. Hrajte zdarma v prohlížeči." />
+  <link rel="canonical" href="https://www.metonebavi.cz/games/odoka.html" />
+  <link rel="stylesheet" href="../assets/theme.css" />
+  <link rel="stylesheet" href="../assets/stage.css" />
+  <script src="../assets/theme.js" defer></script>
+  <style>
+    .bench {
+      width: min(720px, 100%); background: var(--surface); color: var(--text); border: 1px solid var(--surface-border);
+      border-radius: var(--radius-lg); box-shadow: var(--shadow-soft); padding: clamp(14px, 3vw, 26px);
+    }
+    .bench__top { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--text-muted); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .bench h2 { margin: 0.3rem 0 0.2rem; font-size: clamp(1.4rem, 4vw, 1.9rem); line-height: 1.2; }
+    .bench__task { margin: 0 0 0.9rem; min-height: 1.6em; }
+    #board { display: block; width: 100%; aspect-ratio: 3 / 2; border-radius: 12px; background: #fff8ea; touch-action: none; cursor: pointer; }
+    .bench__foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 1rem; min-height: 48px; }
+    .bench__foot p { margin: 0; font-weight: 600; }
+    .bench__foot .btn { flex: none; }
+    .marks { display: flex; gap: 6px; }
+    .marks i { width: 14px; height: 6px; border-radius: 3px; background: var(--surface-border); }
+    .marks i.is-done { background: var(--accent-3); }
+    .marks i.is-now { background: var(--accent); }
+    .scores { list-style: none; padding: 0; margin: 1rem 0; }
+    .scores li { display: grid; grid-template-columns: minmax(0, 10.5em) 1fr 3.4em; gap: 12px; align-items: center; padding: 0.3rem 0; }
+    .scores span:last-child { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .scores div { height: 10px; border-radius: 5px; background: var(--surface-border); overflow: hidden; }
+    .scores div i { display: block; height: 100%; background: var(--accent); }
+    .total { font-family: "Fraunces", serif; font-size: clamp(3rem, 12vw, 5rem); line-height: 1; margin: 0; }
+    .bench__actions { display: flex; flex-wrap: wrap; gap: 10px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="game-page stage-page">
+  <header>
+    <h1 class="hero-title">Od oka</h1>
+    <p class="hero-subtitle">Osm zkoušek odhadu. Bez pravítka, bez stopek, bez výmluv.</p>
+  </header>
+
+  <main class="bench">
+    <section id="play">
+      <div class="bench__top"><span id="counter"></span><div class="marks" id="marks" aria-hidden="true"></div></div>
+      <h2 id="title"></h2>
+      <p class="bench__task" id="task"></p>
+      <canvas id="board" tabindex="0" aria-label="Hrací plocha, ovládejte tahem nebo šipkami"></canvas>
+      <div class="bench__foot"><p id="result" role="status"></p><button class="btn" id="btnOk">Hotovo</button></div>
+    </section>
+    <section id="end" hidden>
+      <p class="total"><span id="total"></span> %</p>
+      <h2 id="grade"></h2>
+      <ul class="scores" id="scores"></ul>
+      <div class="bench__actions">
+        <button class="btn" id="btnAgain">Zkusit znovu</button>
+        <button class="btn btn-secondary" id="btnCopy">Zkopírovat výsledek</button>
+      </div>
+      <p>Rekord: <span id="best"></span> %</p>
+    </section>
+  </main>
+
+  <div class="stage-tools"><button class="btn btn-secondary" id="btnMute"></button></div>
+  <a href="../games.html" class="link-back">Zpět na výběr her</a>
+
+  <script src="../assets/gamekit.js"></script>
+  <script>
+    const $ = id => document.getElementById(id);
+    const board = $('board');
+    const g = board.getContext('2d');
+    const W = 720, H = 480;
+    const INK = '#2b2118', SOFT = '#cdbb9c', MARK = '#d9480f', TRUTH = '#0f766e';
+    const rand = (a, b) => a + Math.random() * (b - a);
+    const points = (error, tolerance) => Math.round(100 * Math.max(0, 1 - error / tolerance));
+    const num = (value, digits = 1) => value.toFixed(digits).replace('.', ',');
+
+    const line = (x1, y1, x2, y2, color = INK, width = 6) => {
+      g.strokeStyle = color; g.lineWidth = width; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    };
+    const disc = (x, y, r, color) => { g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+    const label = (text, x, y, size = 26, color = INK) => {
+      g.fillStyle = color; g.font = `700 ${size}px "Space Grotesk", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(text, x, y);
+    };
+    const track = (k, y = 420) => { line(110, y, 610, y, SOFT, 10); disc(110 + k * 500, y, 19, MARK); };
+    const trackValue = x => Kit.clamp((x - 110) / 500, 0, 1);
+
+    /* Kolo: setup() → stav; draw(s, odkryto); move(s, x, y) tah; hold: drží se; finish(s) → [body, věta] */
+    const ROUNDS = [
+      { name: 'Půlka', task: 'Posuňte značku přesně doprostřed čáry.',
+        setup() {
+          const a = rand(-0.45, 0.45), len = rand(430, 600), cx = rand(330, 390), cy = rand(200, 280);
+          const dx = Math.cos(a) * len / 2, dy = Math.sin(a) * len / 2;
+          return { x1: cx - dx, y1: cy - dy, x2: cx + dx, y2: cy + dy, t: Math.random() < 0.5 ? 0.12 : 0.88 };
+        },
+        move(s, x, y) {
+          const dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+          s.t = Kit.clamp(((x - s.x1) * dx + (y - s.y1) * dy) / (dx * dx + dy * dy), 0, 1);
+        },
+        nudge(s, d) { s.t = Kit.clamp(s.t + d * 0.004, 0, 1); },
+        draw(s, done) {
+          line(s.x1, s.y1, s.x2, s.y2);
+          const tick = (t, color, size) => {
+            const dx = s.x2 - s.x1, dy = s.y2 - s.y1, l = Math.hypot(dx, dy);
+            const x = s.x1 + dx * t, y = s.y1 + dy * t;
+            line(x - dy / l * size, y + dx / l * size, x + dy / l * size, y - dx / l * size, color, 5);
+          };
+          tick(s.t, MARK, 34);
+          if (done) tick(0.5, TRUTH, 56);
+        },
+        finish: s => [points(Math.abs(s.t - 0.5), 0.12), `Rozdělili jste ji ${num(s.t * 100)} : ${num(100 - s.t * 100)}.`] },
+
+      { name: 'Pravý úhel', task: 'Otočte oranžové rameno, aby svíralo přesně 90°.',
+        setup() { const base = rand(0, Math.PI * 2); return { base, a: base + rand(0.5, 0.9) }; },
+        move(s, x, y) { s.a = Math.atan2(y - 240, x - 360); },
+        nudge(s, d) { s.a += d * 0.01; },
+        angle: s => Math.abs(Math.atan2(Math.sin(s.a - s.base), Math.cos(s.a - s.base))) * 180 / Math.PI,
+        draw(s, done) {
+          const ray = (a, color, r = 200) => line(360, 240, 360 + Math.cos(a) * r, 240 + Math.sin(a) * r, color, 7);
+          if (done) { const side = Math.sin(s.a - s.base) >= 0 ? 1 : -1; ray(s.base + side * Math.PI / 2, TRUTH, 225); }
+          ray(s.base, INK); ray(s.a, MARK); disc(360, 240, 9, INK);
+        },
+        finish(s) { const v = this.angle(s); return [points(Math.abs(v - 90), 25), `Váš pravý úhel má ${num(v)}°.`]; } },
+
+      { name: 'Střed kruhu', task: 'Klepněte do přesného středu kruhu.',
+        setup() { const r = rand(130, 195); return { r, cx: rand(r + 20, W - r - 20), cy: rand(r + 15, H - r - 15), x: null, y: null }; },
+        move(s, x, y) { s.x = x; s.y = y; },
+        nudge(s, dx, dy) { s.x = (s.x ?? 360) + dx * 2; s.y = (s.y ?? 240) + dy * 2; },
+        ready: s => s.x !== null,
+        draw(s, done) {
+          disc(s.cx, s.cy, s.r, '#f2d8a7');
+          g.strokeStyle = INK; g.lineWidth = 5; g.stroke();
+          if (done) { line(s.cx, s.cy, s.x, s.y, TRUTH, 3); disc(s.cx, s.cy, 8, TRUTH); }
+          if (s.x !== null) disc(s.x, s.y, 8, MARK);
+        },
+        finish(s) { const d = Math.hypot(s.x - s.cx, s.y - s.cy) / s.r; return [points(d, 0.4), `Minuli jste o ${num(d * 100)} % poloměru.`]; } },
+
+      { name: 'Třetina pizzy', task: 'Ukrojte přesně třetinu pizzy.',
+        setup: () => ({ start: rand(0, 6.28), size: 0.6, toppings: Array.from({ length: 16 }, () => [rand(0, 6.28), rand(30, 150), Math.random()]) }),
+        move(s, x, y) { const a = Math.atan2(y - 240, x - 360) - s.start; s.size = (a % 6.2832 + 6.2832) % 6.2832; },
+        nudge(s, d) { s.size = Kit.clamp(s.size + d * 0.012, 0, 6.28); },
+        draw(s, done) {
+          disc(360, 240, 200, '#c98a45'); disc(360, 240, 180, '#f3c04f');
+          s.toppings.forEach(([a, r, k]) => disc(360 + Math.cos(a) * r, 240 + Math.sin(a) * r, k > 0.35 ? 17 : 8, k > 0.35 ? '#c9422e' : '#3f7a3c'));
+          g.fillStyle = 'rgba(255,248,234,.86)';
+          g.beginPath(); g.moveTo(360, 240); g.arc(360, 240, 203, s.start, s.start + s.size); g.fill();
+          const cut = (a, color) => line(360, 240, 360 + Math.cos(a) * 212, 240 + Math.sin(a) * 212, color, 5);
+          cut(s.start, INK);
+          if (done) cut(s.start + Math.PI * 2 / 3, TRUTH);
+          cut(s.start + s.size, MARK);
+        },
+        finish(s) { const v = s.size / (Math.PI * 2) * 100; return [points(Math.abs(v - 100 / 3), 12), `Ukrojili jste ${num(v)} %, třetina je 33,3 %.`]; } },
+
+      { name: 'Pět vteřin', task: 'Stiskněte plochu, držte přesně 5 vteřin a pusťte.', hold: true,
+        setup: () => ({ from: 0, time: 0, down: false }),
+        press(s) { s.from = performance.now(); s.down = true; },
+        release(s) { s.time = (performance.now() - s.from) / 1000; s.down = false; return true; },
+        draw(s, done) {
+          disc(360, 240, s.down ? 118 : 130, s.down ? MARK : '#f2a65a');
+          label(done ? `${num(s.time, 2)} s` : s.down ? 'držím' : 'stisknout', 360, 240, 32, '#fff');
+        },
+        finish: s => [points(Math.abs(s.time - 5), 2), s.time > 5 ? `O ${num(s.time - 5, 2)} s déle.` : `O ${num(5 - s.time, 2)} s dříve.`] },
+
+      { name: 'Paměť na barvu', task: 'Zapamatujte si barvu. Za chvíli zmizí a vy ji namícháte.',
+        setup: () => ({ hue: rand(0, 360), mine: rand(0, 1), until: performance.now() + 2600 }),
+        move(s, x) { s.mine = trackValue(x); },
+        nudge(s, d) { s.mine = Kit.clamp(s.mine + d * 0.004, 0, 1); },
+        busy: s => performance.now() < s.until,
+        draw(s, done) {
+          const paint = hue => `hsl(${hue} 68% 52%)`;
+          const box = (x, w, hue) => { g.fillStyle = paint(hue); g.fillRect(x, 60, w, 280); };
+          if (this.busy(s)) { box(160, 400, s.hue); return; }
+          if (done) { box(160, 200, s.mine * 360); box(360, 200, s.hue); label('vaše', 260, 200, 28, '#fff'); label('správně', 460, 200, 28, '#fff'); }
+          else box(160, 400, s.mine * 360);
+          track(s.mine);
+        },
+        finish(s) { let d = Math.abs(s.mine * 360 - s.hue); d = Math.min(d, 360 - d); return [points(d, 55), `Vedle o ${Math.round(d)}° na barevném kruhu.`]; } },
+
+      { name: 'Kolik teček', task: 'Tečky jen bliknou. Kolik jich bylo?',
+        setup() {
+          const n = Math.round(rand(16, 58)), dots = [];
+          for (let tries = 0; dots.length < n && tries < 9000; tries++) {
+            const p = [rand(60, 660), rand(40, 370)];
+            if (dots.every(q => Math.hypot(p[0] - q[0], p[1] - q[1]) > 32)) dots.push(p);
+          }
+          return { dots, mine: 0.1, until: performance.now() + 1500 };
+        },
+        value: s => Math.round(5 + s.mine * 75),
+        move(s, x) { s.mine = trackValue(x); },
+        nudge(s, d) { s.mine = Kit.clamp(s.mine + d / 75, 0, 1); },
+        busy: s => performance.now() < s.until,
+        draw(s, done) {
+          if (this.busy(s) || done) s.dots.forEach(p => disc(p[0], p[1], 11, INK));
+          if (this.busy(s)) return;
+          if (!done) label(this.value(s), 360, 210, 120, MARK);
+          track(s.mine);
+        },
+        finish(s) { const n = s.dots.length, v = this.value(s); return [points(Math.abs(v - n) / n, 0.5), `Tipli jste ${v}, bylo jich ${n}.`]; } },
+
+      { name: 'Půlka skleničky', task: 'Držte a nalévejte. Kužel má být plný přesně z poloviny objemu, ne výšky.', hold: true,
+        setup: () => ({ h: 0, down: false, poured: false }),
+        press(s) { s.down = true; s.poured = true; },
+        release(s) { s.down = false; return false; },
+        ready: s => s.poured,
+        tick(s, dt) { if (s.down) { const v = Math.min(1, s.h ** 3 + dt * 0.16); s.h = Math.cbrt(v); } },
+        draw(s, done) {
+          const top = 90, bottom = 400, half = 170, y = h => bottom - (bottom - top) * h;
+          g.fillStyle = '#e9a23b';
+          g.beginPath(); g.moveTo(360, bottom); g.lineTo(360 - half * s.h, y(s.h)); g.lineTo(360 + half * s.h, y(s.h)); g.fill();
+          if (s.down && s.h < 1) line(360, 20, 360, y(s.h), '#e9a23b', 12);
+          line(360 - half, top, 360, bottom); line(360 + half, top, 360, bottom); line(360, bottom, 360, 446); line(300, 446, 420, 446);
+          if (done) { const h = Math.cbrt(0.5); line(360 - half * h - 26, y(h), 360 + half * h + 26, y(h), TRUTH, 5); }
+        },
+        finish(s) { const v = s.h ** 3 * 100; return [points(Math.abs(v - 50), 40), `Nalili jste ${num(v)} % objemu. Polovina je až v 79 % výšky.`]; } },
+    ];
+
+    let index = 0, state = null, done = false, scores = [];
+    const round = () => ROUNDS[index];
+
+    function begin(i) {
+      index = i; done = false;
+      state = round().setup();
+      $('counter').textContent = `Zkouška ${i + 1} z ${ROUNDS.length}`;
+      $('title').textContent = round().name;
+      $('task').textContent = round().task;
+      $('result').textContent = '';
+      $('btnOk').textContent = 'Hotovo';
+      [...$('marks').children].forEach((mark, k) => { mark.className = k < i ? 'is-done' : k === i ? 'is-now' : ''; });
+    }
+    function newGame() {
+      scores = [];
+      $('marks').replaceChildren(...ROUNDS.map(() => document.createElement('i')));
+      $('play').hidden = false; $('end').hidden = true;
+      begin(0);
+    }
+    function confirmRound() {
+      if (done) return;
+      done = true;
+      const [score, sentence] = round().finish(state);
+      scores.push(score);
+      $('result').textContent = `${score} bodů. ${sentence}`;
+      $('btnOk').textContent = index + 1 < ROUNDS.length ? 'Další' : 'Výsledek';
+      Kit.tone(260 + score * 5, 0.25, 'triangle', 0.14);
+      if (score >= 95) Kit.tone(1040, 0.3, 'triangle', 0.1, 0.12);
+    }
+    const average = () => Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+    function grade(v) {
+      if (v >= 95) return 'Vodováha v lidské podobě';
+      if (v >= 85) return 'Oko mistra truhláře';
+      if (v >= 70) return 'Slušný odhad, poličku bych vám svěřil(a)';
+      if (v >= 50) return 'Tak akorát na krájení dortu';
+      return 'Kupte si pravítko';
+    }
+    function showEnd() {
+      const total = average();
+      Kit.best.submit('odoka', total);
+      $('play').hidden = true; $('end').hidden = false;
+      $('total').textContent = total;
+      $('grade').textContent = grade(total);
+      $('best').textContent = Kit.best.get('odoka');
+      $('scores').replaceChildren(...ROUNDS.map((r, i) => {
+        const li = document.createElement('li');
+        const name = document.createElement('span'); name.textContent = r.name;
+        const bar = document.createElement('div'); const fill = document.createElement('i'); fill.style.width = `${scores[i]}%`; bar.append(fill);
+        const value = document.createElement('span'); value.textContent = scores[i];
+        li.append(name, bar, value);
+        return li;
+      }));
+      Kit.chord([392, 494, 587, 784]);
+    }
+
+    const busy = () => done || (round().busy && round().busy(state));
+    const at = event => { const b = board.getBoundingClientRect(); return [(event.clientX - b.left) * W / b.width, (event.clientY - b.top) * H / b.height]; };
+    let dragging = false;
+    const pressDown = () => { if (!state.down) round().press(state); };
+    const pressUp = () => { if (!done && state.down && round().release(state)) confirmRound(); };
+    board.addEventListener('pointerdown', event => {
+      if (busy()) return;
+      dragging = true;
+      board.setPointerCapture(event.pointerId);
+      if (round().hold) pressDown(); else round().move(state, ...at(event));
+    });
+    board.addEventListener('pointermove', event => { if (dragging && !busy() && !round().hold) round().move(state, ...at(event)); });
+    const letGo = () => { if (!dragging) return; dragging = false; if (round().hold) pressUp(); };
+    board.addEventListener('pointerup', letGo);
+    board.addEventListener('pointercancel', letGo);
+    board.addEventListener('contextmenu', event => event.preventDefault());
+    board.addEventListener('keydown', event => {
+      if (event.key === ' ' && round().hold) { event.preventDefault(); if (!busy() && !event.repeat) pressDown(); return; }
+      const dx = (event.key === 'ArrowRight' ? 1 : 0) - (event.key === 'ArrowLeft' ? 1 : 0);
+      const dy = (event.key === 'ArrowDown' ? 1 : 0) - (event.key === 'ArrowUp' ? 1 : 0);
+      if (!dx && !dy) return;
+      event.preventDefault();
+      if (!busy() && round().nudge) round().nudge(state, dx, dy);
+    });
+    board.addEventListener('keyup', event => { if (event.key === ' ' && round().hold) pressUp(); });
+
+    $('btnOk').addEventListener('click', () => {
+      if (!done) { confirmRound(); return; }
+      if (index + 1 < ROUNDS.length) begin(index + 1); else showEnd();
+    });
+    $('btnAgain').addEventListener('click', newGame);
+    $('btnCopy').addEventListener('click', async () => {
+      const text = `Od oka: ${average()} % (${grade(average())})\n${scores.map(s => s >= 90 ? '🟩' : s >= 60 ? '🟨' : '🟥').join('')}\nhttps://www.metonebavi.cz/games/odoka.html`;
+      try { await navigator.clipboard.writeText(text); $('btnCopy').textContent = 'Zkopírováno'; }
+      catch (error) { $('btnCopy').textContent = 'Kopírování nejde'; }
+      setTimeout(() => { $('btnCopy').textContent = 'Zkopírovat výsledek'; }, 1800);
+    });
+    Kit.muteButton($('btnMute'));
+
+    Kit.onResize(board, w => { if (w) { const k = Math.min(window.devicePixelRatio || 1, 2); board.width = w * k; board.height = w * k * H / W; } });
+    let prev = performance.now();
+    function frame(now) {
+      const dt = Math.min(0.05, (now - prev) / 1000);
+      prev = now;
+      if (!$('play').hidden) {
+        const r = round();
+        if (r.tick && !done) r.tick(state, dt);
+        g.setTransform(board.width / W, 0, 0, board.height / H, 0, 0);
+        g.clearRect(0, 0, W, H);
+        r.draw(state, done);
+        const waiting = !done && ((r.busy && r.busy(state)) || (r.ready && !r.ready(state)));
+        $('btnOk').disabled = waiting;
+        $('btnOk').style.visibility = waiting || (!done && r.name === 'Pět vteřin') ? 'hidden' : 'visible';
+      }
+      requestAnimationFrame(frame);
+    }
+    newGame();
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

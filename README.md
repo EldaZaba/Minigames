@@ -1,12 +1,22 @@
 # Mě to nebaví CZ — Online Minihry
 
-Sbírka 20 browserových miniher v češtině, hratelných zdarma bez instalace na mobilu i počítači.
+Sbírka 26 browserových miniher v češtině, hratelných zdarma bez instalace na mobilu i počítači.
 
 **Web:** [metonebavi.cz](https://www.metonebavi.cz/)
 
 ---
 
 ## Hry
+
+**3D hry**
+- **Panelák** — usazování pater jeřábem, přesné zásahy dům rozšiřují
+- **Stínohra** — hlavolam: otáčejte tělesem, dokud jeho stín nevytvoří obrázek (vyšší kola skrývají dva)
+- **Pošťák na planetce** — doručování dopisů na malé kulaté planetě, pozor na psy
+
+**Experimenty**
+- **Úřad** — žádost o povolení nudit se, na kterou úřad vrší další a další požadavky
+- **Od oka** — osm zkoušek odhadu (úhly, čas, barvy, objem…) s výsledkem ke sdílení
+- **Díra do Země** — kopání ze zahrádky do středu planety, zajímavosti a nálezy
 
 **Akce a reflex**
 - **Orbitální únik** — pohyb po orbitě, vyhýbání meteorům, nouzový pulz
@@ -45,6 +55,7 @@ Sbírka 20 browserových miniher v češtině, hratelných zdarma bez instalace 
 - **HTML5 / CSS3 / JavaScript** — čisté, žádný build krok ani framework
 - **[Tailwind CSS](https://tailwindcss.com/)** — utility třídy (CDN)
 - **[Font Awesome 6](https://fontawesome.com/)** — ikony (CDN)
+- **[Three.js](https://threejs.org/) r159** — 3D hry, uloženo lokálně v `assets/vendor/` (licence MIT)
 - **[Google Fonts](https://fonts.google.com/)** — Fraunces + Space Grotesk
 
 ### Motivy
@@ -63,6 +74,9 @@ MiniGames/
 ├── assets/
 │   ├── theme.css           # Globální styly + CSS motivy
 │   ├── theme.js            # Logika přepínače motivů
+│   ├── stage.css           # Vzhled her s velkou scénou (3D a experimenty)
+│   ├── gamekit.js          # Společní pomocníci: rekordy, zvuk, hlášky, WebGL
+│   ├── vendor/             # Three.js
 │   ├── favicon/            # Favikony (ico, png, webp)
 │   ├── preview-window/     # Open Graph náhledový obrázek
 │   └── puzzle-image1.svg   # Obrázek pro puzzle hru
@@ -71,20 +85,26 @@ MiniGames/
     ├── asteroids.html
     ├── breakout.html
     ├── connectfour.html
+    ├── dira.html
     ├── flappybird.html
     ├── hangman.html
     ├── lightsout.html
     ├── memory.html
     ├── minesweeper.html
+    ├── odoka.html
     ├── orbitalescape.html
+    ├── panelak.html
+    ├── postak.html
     ├── puzzle.html
     ├── simon.html
     ├── snake.html
     ├── solitaire.html
     ├── spaceinvaders.html
+    ├── stinohra.html
     ├── sudoku.html
     ├── tetris.html
     ├── tictactoe.html
+    ├── urad.html
     ├── whackamole.html
     └── wheeloffortune.html
 ```
@@ -138,7 +158,11 @@ Kód neobsahuje žádné aktivní zranitelnosti. Všechny nalezené body jsou te
 **Asteroidy, Space Invaders** — šipky, mezerník; virtuální tlačítka na mobilu  
 **Piškvorky, Pexeso, Čtyři v řadě** — klik / tap  
 **Sudoku** — čísla 1–9, Backspace; číselník na obrazovce  
-**Solitaire** — klik / tap
+**Solitaire** — klik / tap  
+**Panelák** — klepnutí nebo mezerník  
+**Stínohra, Od oka** — tažení nebo šipky  
+**Pošťák na planetce** — šipky / WASD, na mobilu tažení prstem  
+**Díra do Země** — držení a tažení, nebo mezerník a šipky
 
 ---
 

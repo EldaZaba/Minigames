@@ -1,0 +1,108 @@
+/* Společný vzhled her s velkou scénou (3D hry a experimenty). */
+body.stage-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  min-height: 100vh;
+  padding: clamp(12px, 3vw, 32px);
+}
+.stage-page > header { text-align: center; }
+.stage-page .hero-title { margin: 0 0 0.35rem; line-height: 1.15; }
+.stage-page .hero-subtitle { max-width: 56ch; margin: 0 auto; }
+
+.stage {
+  position: relative;
+  width: min(1040px, 100%);
+  height: clamp(440px, 72vh, 720px);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-strong);
+  background: #16202e;
+  color: #fff;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.stage > canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.stage-hud {
+  position: absolute;
+  inset: 14px 14px auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 2;
+}
+.stage-chip {
+  padding: 0.4rem 0.85rem;
+  border-radius: 12px;
+  background: rgba(12, 18, 28, 0.62);
+  font-weight: 600;
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+}
+.stage-toast {
+  position: absolute;
+  left: 50%;
+  top: 72px;
+  transform: translate(-50%, -8px);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 0.5rem 1rem;
+  border-radius: 12px;
+  background: #fff;
+  color: #23180f;
+  font-weight: 700;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.2s, transform 0.2s;
+  pointer-events: none;
+  z-index: 3;
+}
+.stage-toast.is-on { opacity: 1; transform: translate(-50%, 0); }
+
+.stage-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(10, 16, 26, 0.42);
+}
+.stage-overlay[hidden] { display: none; }
+.stage-card {
+  width: min(430px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 1.5rem;
+  border-radius: var(--radius-lg);
+  background: #fffaf2;
+  color: #23180f;
+  text-align: center;
+}
+.stage-card h2 { margin: 0 0 0.5rem; font-size: 1.8rem; line-height: 1.15; }
+.stage-card p { margin: 0 0 1rem; color: #5f4c3a; }
+.stage-card .btn { margin: 0 auto; }
+.stage-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}
+.stage-tools .hint { margin: 0; }
+
+@media (max-width: 600px) {
+  body.stage-page { padding-bottom: 76px; }   /* místo pro plovoucí přepínač motivu */
+  .stage-chip { padding: 0.35rem 0.6rem; font-size: 0.82rem; }
+}

@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/x-icon" href="../assets/favicon/favicon.ico" />
+  <title>Stínohra - Mě to nebaví CZ</title>
+  <meta name="description" content="3D hlavolam zdarma v prohlížeči: otáčejte shlukem kamínků, dokud jejich stín na zdi nevytvoří obrázek." />
+  <link rel="canonical" href="https://www.metonebavi.cz/games/stinohra.html" />
+  <link rel="stylesheet" href="../assets/theme.css" />
+  <link rel="stylesheet" href="../assets/stage.css" />
+  <script src="../assets/theme.js" defer></script>
+  <style>
+    .stage { cursor: grab; background: #2a1c14; }
+    .stage.is-drag { cursor: grabbing; }
+    .answer {
+      position: absolute; left: 0; right: 0; bottom: 22px; z-index: 3;
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+      padding: 0 16px; text-align: center; pointer-events: none;
+    }
+    .answer strong {
+      font-family: "Fraunces", serif; font-size: clamp(1.7rem, 5vw, 2.6rem); line-height: 1.1;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, .6);
+    }
+    .answer .btn { pointer-events: auto; }
+    .answer[hidden] { display: none; }
+  </style>
+</head>
+<body class="game-page stage-page">
+  <header>
+    <h1 class="hero-title">Stínohra</h1>
+    <p class="hero-subtitle">Hromádka kamínků vypadá jako nic. Její stín ale z jednoho úhlu něco je.</p>
+  </header>
+
+  <div class="stage" id="stage" role="application" tabindex="0" aria-label="Stínohra, otáčejte objektem">
+    <div class="stage-hud">
+      <div class="stage-chip">Stín <span id="level">1</span> z <span id="total">1</span></div>
+      <div class="stage-chip" id="info">Hledejte obrázek</div>
+    </div>
+    <div class="stage-toast" id="toast" role="status"></div>
+    <div class="answer" id="answer" hidden>
+      <strong id="answerText" role="status"></strong>
+      <button class="btn" id="btnNext">Další stín</button>
+    </div>
+    <div class="stage-overlay" id="overlay">
+      <div class="stage-card">
+        <h2>Zhasněte v hlavě</h2>
+        <p>Tahem otáčejte kamínky a sledujte zeď. Čím jste blíž, tím víc se lampa rozzáří. Některé hromádky skrývají obrázky dva.</p>
+        <button class="btn" id="btnStart">Rozsvítit lampu</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage-tools">
+    <button class="btn btn-secondary" id="btnHint">Napověz</button>
+    <button class="btn btn-secondary" id="btnMute"></button>
+    <p class="hint">Tažení myší, prstem nebo šipky</p>
+  </div>
+  <a href="../games.html" class="link-back">Zpět na výběr her</a>
+
+  <script src="../assets/vendor/three.min.js"></script>
+  <script src="../assets/gamekit.js"></script>
+  <script>
+    const $ = id => document.getElementById(id);
+    const stage = $('stage');
+    const toast = Kit.toaster($('toast'));
+    const renderer = Kit.renderer(stage);
+
+    /* Obrázky 13×13. Každý řádek musí mít aspoň jeden bod, aby šly dva obrázky spojit do jednoho tělesa. */
+    const ART = {
+      'Srdce': `
+        ..###...###..
+        .#####.#####.
+        #############
+        #############
+        #############
+        #############
+        .###########.
+        .###########.
+        ..#########..
+        ...#######...
+        ....#####....
+        .....###.....
+        ......#......`,
+      'Strom': `
+        ......#......
+        .....###.....
+        ....#####....
+        ...#######...
+        .....###.....
+        ....#####....
+        ...#######...
+        ..#########..
+        ....#####....
+        ...#######...
+        .###########.
+        ......#......
+        .....###.....`,
+      'Houba': `
+        ....#####....
+        ..#########..
+        .####..#####.
+        .####..#####.
+        ########..###
+        ########..###
+        #############
+        ....#####....
+        ....#####....
+        ....#####....
+        ....#####....
+        ...#######...
+        ...#######...`,
+      'Pivo': `
+        ..##.###.#...
+        .#########...
+        .#########...
+        .############.
+        .#########..##
+        .#########...#
+        .#########...#
+        .#########...#
+        .#########..##
+        .############.
+        .#########...
+        .#########...
+        .#########...`,
+      'Raketa': `
+        ......#......
+        .....###.....
+        ....#####....
+        ....#####....
+        ....#...#....
+        ....#...#....
+        ....#####....
+        ....#####....
+        ..#########..
+        .###########.
+        ##..#####..##
+        #....###....#
+        .....#.#.....`,
+      'Kočka': `
+        ##.........##
+        ###.......###
+        #############
+        #############
+        ##..#####..##
+        ##..#####..##
+        #############
+        ######.######
+        .####...####.
+        .###########.
+        ..#########..
+        ...#######...
+        ....#####....`,
+      'Domek': `
+        ......#...##.
+        .....###..##.
+        ....#####.##.
+        ...#########.
+        ..#########..
+        .###########.
+        #############
+        .###########.
+        .##..####..#.
+        .##..####..#.
+        .########..#.
+        .########..#.
+        .########..#.`,
+      'Kachna': `
+        ....####.....
+        ...######....
+        ...##.###....
+        ######.##....
+        #########....
+        ...######....
+        ....####....#
+        ....#####..##
+        ...##########
+        ..###########
+        ..###########
+        ...#########.
+        .....#####...`,
+      'Deštník': `
+        ......#......
+        ....#####....
+        ..#########..
+        .###########.
+        #############
+        #############
+        #..#..#..#..#
+        ......#......
+        ......#......
+        ......#......
+        ......#..#...
+        ......#..#...
+        .......##....`,
+      'Kotva': `
+        .....###.....
+        ....#...#....
+        ....#...#....
+        .....###.....
+        ...#######...
+        ......#......
+        ......#......
+        ......#......
+        #.....#.....#
+        ##....#....##
+        .##...#...##.
+        ..#########..
+        ....#####....`,
+      'Duch': `
+        ....#####....
+        ..#########..
+        .###########.
+        .##..###..##.
+        .##..###..##.
+        .###########.
+        .###########.
+        .####...####.
+        .####...####.
+        .###########.
+        .###########.
+        .###########.
+        .##..###..##.`,
+      'Klíč': `
+        ....#####....
+        ...##...##...
+        ..##.....##..
+        ..##.....##..
+        ...##...##...
+        ....#####....
+        ......##.....
+        ......##.....
+        ......##.....
+        ......#####..
+        ......##.....
+        ......####...
+        ......##.....`,
+    };
+    const LEVELS = [['Srdce'], ['Strom'], ['Houba'], ['Pivo'], ['Kočka'], ['Raketa'],
+      ['Domek', 'Kachna'], ['Deštník', 'Kotva'], ['Duch', 'Klíč']];
+
+    const rows = name => ART[name].trim().split('\n').map(line =>
+      [...line.trim()].map((ch, x) => ch === '#' ? x : -1).filter(x => x >= 0));
+
+    /* Těleso z bodů: zepředu ukazuje první obrázek, z boku (o 90°) případně druhý. */
+    function sculpt(names) {
+      const front = rows(names[0]);
+      const side = names[1] ? rows(names[1]) : null;
+      const points = [];
+      front.forEach((xs, y) => {
+        const a = Kit.shuffle(xs);
+        const b = side ? Kit.shuffle(side[y]) : a.map(() => Math.random() * 12);
+        for (let i = 0; i < Math.max(a.length, b.length); i++) {
+          points.push(new THREE.Vector3(a[i % a.length] - 6, 6 - y, b[i % b.length] - 6));
+        }
+      });
+      return points;
+    }
+
+    const RADIUS = 0.76;
+    const VIEW = 11.5;            // polovina výřezu stínové kamery
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
+    const lamp = new THREE.PointLight('#ffd9a0', 900, 0, 2);
+    lamp.position.set(-10, 12, 22);
+    scene.add(new THREE.HemisphereLight('#ffe3bd', '#4a2f22', 1), lamp);
+
+    /* Stín: objekt se vykreslí ortograficky do textury, zeď ji zobrazí rozmazanou. */
+    const target = new THREE.WebGLRenderTarget(768, 768);
+    const shadowScene = new THREE.Scene();
+    shadowScene.background = new THREE.Color(0, 0, 0);
+    const shadowCam = new THREE.OrthographicCamera(-VIEW, VIEW, VIEW, -VIEW, 0.1, 60);
+    shadowCam.position.z = 30;
+    const wallMat = new THREE.ShaderMaterial({
+      uniforms: { map: { value: target.texture }, warm: { value: 0 }, solved: { value: 0 }, center: { value: new THREE.Vector2() }, halfV: { value: VIEW } },
+      vertexShader: `varying vec2 p; void main(){ p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+      fragmentShader: `
+        uniform sampler2D map; uniform float warm, solved, halfV; uniform vec2 center; varying vec2 p;
+        float tap(vec2 uv){ return (uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.) ? 0. : texture2D(map, uv).r; }
+        void main(){
+          vec2 q = p - center;
+          vec2 uv = q / (2. * halfV) + .5;
+          float s = 0.;
+          float r = mix(.006, .0025, solved);
+          for (int i=0;i<16;i++){ float a = float(i)*2.4; s += tap(uv + vec2(cos(a),sin(a))*r*sqrt(float(i)/4.)); }
+          s /= 16.;
+          float d = length(q) / 17.;
+          vec3 light = mix(vec3(.80,.55,.36), vec3(1.,.76,.46), clamp(warm + solved, 0., 1.));
+          vec3 wall = light * mix(1., .16, smoothstep(.15, 1.5, d));
+          wall *= .97 + .03 * sin(p.y * 5.) ;
+          gl_FragColor = vec4(mix(wall, wall * vec3(.13,.09,.10), s), 1.);
+          #include <colorspace_fragment>
+        }`,
+    });
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(160, 120), wallMat);
+    wall.position.z = -14;
+    scene.add(wall);
+
+    const pebble = new THREE.IcosahedronGeometry(RADIUS, 1);
+    const stone = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.75, flatShading: true });
+    const flatWhite = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+    const pivot = new THREE.Group();
+    scene.add(pivot);
+    const shadowPivot = new THREE.Group();
+    shadowScene.add(shadowPivot);
+
+    let level = 0;
+    let state = 'ready';
+    let yaw = 0, pitch = 0;
+    let solutions = [];          // { name, yaw, pitch, found }
+    let glow = 0, solvedGlow = 0, warmth = 0;
+    let snap = null;
+    let baseScale = 1;
+
+    const rotation = (p, y) => new THREE.Quaternion().setFromEuler(new THREE.Euler(p, y, 0, 'XYZ'));
+    const wrap = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
+
+    function load(index) {
+      level = index;
+      const names = LEVELS[level];
+      const home = { yaw: (Math.random() - 0.5) * Math.PI * 2, pitch: names.length > 1 ? 0 : (Math.random() - 0.5) * 0.9 };
+      const undo = rotation(home.pitch, home.yaw).invert();
+      const points = sculpt(names).map(p => p.applyQuaternion(undo));
+
+      [pivot, shadowPivot].forEach(group => { group.children.forEach(m => m.dispose()); group.clear(); });
+      const mesh = new THREE.InstancedMesh(pebble, stone, points.length);
+      const shade = new THREE.InstancedMesh(pebble, flatWhite, points.length);
+      const m = new THREE.Matrix4();
+      const palette = ['#e8a15c', '#d97b4f', '#f1c680', '#b5654a', '#e9d3ae'].map(c => new THREE.Color(c));
+      points.forEach((p, i) => {
+        m.setPosition(p);
+        mesh.setMatrixAt(i, m);
+        shade.setMatrixAt(i, m);
+        mesh.setColorAt(i, palette[Math.floor(Math.random() * palette.length)]);
+      });
+      mesh.frustumCulled = shade.frustumCulled = false;
+      pivot.add(mesh);
+      shadowPivot.add(shade);
+
+      solutions = names.map((name, i) => ({ name, yaw: home.yaw + i * Math.PI / 2, pitch: home.pitch, found: false }));
+      /* Start daleko od všech řešení, včetně zrcadlových zezadu. */
+      do {
+        yaw = (Math.random() - 0.5) * Math.PI * 2;
+        pitch = (Math.random() - 0.5) * 1.6;
+      } while (nearest(true).distance < 0.6);
+      state = 'play';
+      solvedGlow = 0; snap = null;
+      $('answer').hidden = true;
+      $('level').textContent = level + 1;
+      $('total').textContent = LEVELS.length;
+      $('info').textContent = names.length > 1 ? 'Dva obrázky v jednom' : 'Hledejte obrázek';
+    }
+
+    /* Nejbližší dosud nenalezené řešení. Zezadu je stín zrcadlový, to se počítá taky (jen při vodorovném náklonu). */
+    function nearest(all = false) {
+      let bestHit = { distance: Infinity };
+      solutions.forEach(s => {
+        if (s.found && !all) return;
+        const options = [[s.yaw, s.pitch], [s.yaw + Math.PI, -s.pitch]];
+        options.forEach(([y, p]) => {
+          const dy = wrap(yaw - y);
+          const distance = Math.hypot(dy * Math.cos(p), pitch - p);
+          if (distance < bestHit.distance) bestHit = { distance, solution: s, yaw: yaw - dy, pitch: p };
+        });
+      });
+      return bestHit;
+    }
+
+    function check() {
+      if (state !== 'play') return;
+      const hit = nearest();
+      if (hit.distance > 0.075) return;
+      hit.solution.found = true;
+      snap = hit;
+      const left = solutions.filter(s => !s.found).length;
+      Kit.chord([523, 659, 784, 1047]);
+      if (left) {
+        state = 'pause';
+        toast(`${hit.solution.name}! A ještě jeden obrázek tu je.`, 2600);
+        $('info').textContent = 'Zbývá druhý obrázek';
+        setTimeout(() => { if (state === 'pause') { state = 'play'; snap = null; } }, 2200);
+        return;
+      }
+      state = 'solved';
+      $('answerText').textContent = solutions.map(s => s.name).join(' + ');
+      $('btnNext').textContent = level + 1 < LEVELS.length ? 'Další stín' : 'Hrát od začátku';
+      if (level + 1 === LEVELS.length) $('answerText').textContent += '. To byl poslední stín, gratulujeme!';
+      setTimeout(() => { $('answer').hidden = false; }, 700);
+    }
+
+    function rotate(dx, dy) {
+      if (state !== 'play') return;
+      yaw += dx;
+      pitch = Kit.clamp(pitch + dy, -1.35, 1.35);
+      check();
+    }
+
+    let drag = null;
+    stage.addEventListener('pointerdown', event => {
+      if (event.target.closest('button, .stage-overlay')) return;
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      stage.setPointerCapture(event.pointerId);
+      stage.classList.add('is-drag');
+    });
+    stage.addEventListener('pointermove', event => {
+      if (!drag || drag.id !== event.pointerId) return;
+      rotate((event.clientX - drag.x) * 0.008, (event.clientY - drag.y) * 0.008);
+      drag.x = event.clientX; drag.y = event.clientY;
+    });
+    const endDrag = () => { drag = null; stage.classList.remove('is-drag'); };
+    stage.addEventListener('pointerup', endDrag);
+    stage.addEventListener('pointercancel', endDrag);
+
+    const keys = new Set();
+    document.addEventListener('keydown', event => {
+      if (!event.key.startsWith('Arrow') || event.target.closest('select')) return;
+      event.preventDefault();
+      keys.add(event.key);
+    });
+    document.addEventListener('keyup', event => keys.delete(event.key));
+    window.addEventListener('blur', () => keys.clear());
+
+    $('btnStart').addEventListener('click', () => { $('overlay').hidden = true; load(0); });
+    $('btnNext').addEventListener('click', () => load((level + 1) % LEVELS.length));
+    $('btnHint').addEventListener('click', () => {
+      if (state !== 'play') return;
+      const hit = nearest();
+      const dy = wrap(hit.yaw - yaw), dp = hit.pitch - pitch;
+      const deg = Math.round(Math.max(Math.abs(dy), Math.abs(dp)) * 180 / Math.PI);
+      const dir = Math.abs(dy) > Math.abs(dp) ? (dy > 0 ? 'doprava' : 'doleva') : (dp > 0 ? 'dolů' : 'nahoru');
+      toast(`Táhněte ${dir}, chybí asi ${deg}°`, 2400);
+    });
+    Kit.muteButton($('btnMute'));
+
+    Kit.onResize(stage, (w, h) => {
+      renderer.setSize(w, h, false);
+      const aspect = w / h;
+      camera.aspect = aspect;
+      camera.position.set(0, 0, aspect > 1.1 ? 42 : 48);
+      camera.updateProjectionMatrix();
+      const seen = Math.tan(camera.fov * Math.PI / 360);
+      const nearH = seen * camera.position.z;               // polovina výšky v rovině objektu
+      const farH = seen * (camera.position.z + 14);         // polovina výšky v rovině zdi
+      if (aspect > 1.1) {
+        baseScale = 0.78;
+        pivot.position.set(-nearH * aspect * 0.52, 0, 0);
+        wallMat.uniforms.center.value.set(farH * aspect * 0.38, 0);
+        wallMat.uniforms.halfV.value = Math.min(VIEW * 1.45, farH * aspect * 0.62);
+      } else {
+        baseScale = Math.min(0.55, nearH * aspect / 11);
+        pivot.position.set(0, -nearH * 0.52, 0);
+        wallMat.uniforms.center.value.set(0, farH * 0.34);
+        wallMat.uniforms.halfV.value = Math.min(VIEW * 1.1, farH * aspect * 1.15);
+      }
+    });
+
+    let prev = performance.now();
+    function frame(now) {
+      const dt = Math.min(0.05, (now - prev) / 1000);
+      prev = now;
+      if (state === 'ready') { yaw += dt * 0.3; }
+      const kx = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0);
+      const ky = (keys.has('ArrowDown') ? 1 : 0) - (keys.has('ArrowUp') ? 1 : 0);
+      if (kx || ky) rotate(kx * dt * 0.9, ky * dt * 0.9);
+      if (snap) {
+        const k = Math.min(1, dt * 8);
+        yaw += (snap.yaw - yaw) * k;
+        pitch += (snap.pitch - pitch) * k;
+      }
+      warmth = state === 'play' ? Kit.clamp(1 - nearest().distance / 0.7, 0, 1) : 0;
+      glow += (warmth - glow) * Math.min(1, dt * 5);
+      solvedGlow += ((snap ? 1 : 0) - solvedGlow) * Math.min(1, dt * 4);
+      wallMat.uniforms.warm.value = glow * 0.8;
+      wallMat.uniforms.solved.value = solvedGlow;
+      const q = rotation(pitch, yaw);
+      pivot.quaternion.copy(q);
+      pivot.scale.setScalar(baseScale * (1 + solvedGlow * 0.04));
+      shadowPivot.quaternion.copy(q);
+      renderer.setRenderTarget(target);
+      renderer.render(shadowScene, shadowCam);
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+      requestAnimationFrame(frame);
+    }
+
+    load(0);
+    state = 'ready';
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
