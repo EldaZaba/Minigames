@@ -15,7 +15,7 @@ Sbírka 26 browserových miniher v češtině, hratelných zdarma bez instalace 
 
 **Experimenty**
 - **Úřad** — žádost o povolení nudit se, na kterou úřad vrší další a další požadavky
-- **Od oka** — osm zkoušek odhadu (úhly, čas, barvy, objem…) s výsledkem ke sdílení
+- **Od oka** — šestnáct zkoušek odhadu (úhly, čas, barvy, rovnováha, rytmus…), osm náhodných na hru s výsledkem ke sdílení
 - **Díra do Země** — kopání ze zahrádky do středu planety, zajímavosti a nálezy
 
 **Akce a reflex**
