@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="icon" type="image/x-icon" href="../assets/favicon/favicon.ico" />
   <title>Od oka - Mě to nebaví CZ</title>
-  <meta name="description" content="Máte dobré oko? Osm zkoušek odhadu bez pravítka, stopek a kalkulačky. Hrajte zdarma v prohlížeči." />
+  <meta name="description" content="Máte dobré oko? Šestnáct zkoušek odhadu bez pravítka, stopek a kalkulačky. Hrajte zdarma v prohlížeči." />
   <link rel="canonical" href="https://www.metonebavi.cz/games/odoka.html" />
   <link rel="stylesheet" href="../assets/theme.css" />
   <link rel="stylesheet" href="../assets/stage.css" />
@@ -39,7 +39,7 @@
 <body class="game-page stage-page">
   <header>
     <h1 class="hero-title">Od oka</h1>
-    <p class="hero-subtitle">Osm zkoušek odhadu. Bez pravítka, bez stopek, bez výmluv.</p>
+    <p class="hero-subtitle">Šestnáct zkoušek odhadu, osm na jednu hru. Bez pravítka, bez stopek, bez výmluv.</p>
   </header>
 
   <main class="bench">
@@ -55,7 +55,8 @@
       <h2 id="grade"></h2>
       <ul class="scores" id="scores"></ul>
       <div class="bench__actions">
-        <button class="btn" id="btnAgain">Zkusit znovu</button>
+        <button class="btn" id="btnAgain">Dalších osm zkoušek</button>
+        <button class="btn btn-secondary" id="btnAll">Všech šestnáct</button>
         <button class="btn btn-secondary" id="btnCopy">Zkopírovat výsledek</button>
       </div>
       <p>Rekord: <span id="best"></span> %</p>
@@ -154,7 +155,7 @@
         },
         finish(s) { const v = s.size / (Math.PI * 2) * 100; return [points(Math.abs(v - 100 / 3), 12), `Ukrojili jste ${num(v)} %, třetina je 33,3 %.`]; } },
 
-      { name: 'Pět vteřin', task: 'Stiskněte plochu, držte přesně 5 vteřin a pusťte.', hold: true,
+      { name: 'Pět vteřin', task: 'Stiskněte plochu, držte přesně 5 vteřin a pusťte.', hold: true, auto: true,
         setup: () => ({ from: 0, time: 0, down: false }),
         press(s) { s.from = performance.now(); s.down = true; },
         release(s) { s.time = (performance.now() - s.from) / 1000; s.down = false; return true; },
@@ -215,24 +216,185 @@
           if (done) { const h = Math.cbrt(0.5); line(360 - half * h - 26, y(h), 360 + half * h + 26, y(h), TRUTH, 5); }
         },
         finish(s) { const v = s.h ** 3 * 100; return [points(Math.abs(v - 50), 40), `Nalili jste ${num(v)} % objemu. Polovina je až v 79 % výšky.`]; } },
+
+      { name: 'Křivý obraz', task: 'Srovnejte obraz do vodorovné polohy.',
+        setup: () => ({ a: rand(0.16, 0.4) * (Math.random() < 0.5 ? -1 : 1), wall: rand(-0.09, 0.09), from: null }),
+        move(s, x, y, first) {
+          const a = Math.atan2(y - 240, x - 360);
+          if (!first) s.a += Math.atan2(Math.sin(a - s.from), Math.cos(a - s.from));
+          s.from = a;
+        },
+        nudge(s, d) { s.a += d * 0.005; },
+        degrees: s => Math.atan2(Math.sin(s.a), Math.cos(s.a)) * 180 / Math.PI,
+        draw(s, done) {
+          /* Tapeta je schválně nakřivo, aby se podle ní nedalo rovnat. */
+          g.save(); g.translate(360, 240); g.rotate(s.wall);
+          for (let x = -480; x <= 480; x += 60) line(x, -400, x, 400, '#f3e5c8', 16);
+          g.restore();
+          g.save(); g.translate(360, 240); g.rotate(s.a);
+          g.fillStyle = '#7a4f2c'; g.fillRect(-190, -125, 380, 250);
+          g.fillStyle = '#b9dbe6'; g.fillRect(-168, -103, 336, 206);
+          g.fillStyle = '#6f9c5a'; g.beginPath(); g.moveTo(-168, 103); g.lineTo(-168, 40); g.lineTo(-70, -40); g.lineTo(20, 50); g.lineTo(90, -5); g.lineTo(168, 60); g.lineTo(168, 103); g.fill();
+          disc(105, -58, 22, '#f2b33d');
+          g.restore();
+          if (done) line(130, 240, 590, 240, TRUTH, 4);
+        },
+        finish(s) { const v = Math.abs(this.degrees(s)); return [points(v, 8), `Visí nakřivo o ${num(v)}°.`]; } },
+
+      { name: 'Kruh jako čtverec', task: 'Zvětšete kruh, aby měl stejnou plochu jako čtverec.',
+        setup: () => ({ side: rand(130, 270), r: 30 }),
+        move(s, x, y) { s.r = Kit.clamp(Math.hypot(x - 520, y - 240), 10, 190); },
+        nudge(s, d) { s.r = Kit.clamp(s.r + d, 10, 190); },
+        draw(s, done) {
+          g.fillStyle = '#e8b04a'; g.fillRect(185 - s.side / 2, 240 - s.side / 2, s.side, s.side);
+          disc(520, 240, s.r, MARK);
+          if (done) { g.strokeStyle = TRUTH; g.lineWidth = 5; g.beginPath(); g.arc(520, 240, s.side / Math.sqrt(Math.PI), 0, 7); g.stroke(); }
+        },
+        finish(s) { const v = Math.PI * s.r * s.r / (s.side * s.side) * 100; return [points(Math.abs(v - 100), 50), `Kruh má ${num(v)} % plochy čtverce.`]; } },
+
+      { name: 'Zrcadlo', task: 'Klepněte tam, kde by se tečka odrazila podle čáry.',
+        setup() {
+          const a = rand(0.35, 1.2) * (Math.random() < 0.5 ? -1 : 1), d = rand(80, 150), along = rand(-90, 90), side = Math.random() < 0.5 ? -1 : 1;
+          const spot = k => [360 + Math.cos(a) * along - Math.sin(a) * d * k, 240 + Math.sin(a) * along + Math.cos(a) * d * k];
+          return { a, dot: spot(side), goal: spot(-side), x: null, y: null };
+        },
+        move(s, x, y) { s.x = x; s.y = y; },
+        nudge(s, dx, dy) { s.x = (s.x ?? 360) + dx * 2; s.y = (s.y ?? 240) + dy * 2; },
+        ready: s => s.x !== null,
+        draw(s, done) {
+          const dx = Math.cos(s.a) * 215, dy = Math.sin(s.a) * 215;
+          line(360 - dx, 240 - dy, 360 + dx, 240 + dy, SOFT, 7);
+          if (done) { line(...s.dot, ...s.goal, TRUTH, 3); disc(...s.goal, 13, TRUTH); }
+          disc(...s.dot, 13, INK);
+          if (s.x !== null) disc(s.x, s.y, 13, MARK);
+        },
+        finish(s) { const d = Math.hypot(s.x - s.goal[0], s.y - s.goal[1]); return [points(d, 90), d < 3 ? 'Přesný odraz.' : `Vedle o ${num(d / 26)} průměru tečky.`]; } },
+
+      { name: 'Houpačka', task: 'Posaďte oranžové závaží tak, aby houpačka zůstala v rovnováze.',
+        setup() {
+          const left = [2, 3, 4, 5, 6][Math.floor(rand(0, 5))], arm = rand(120, 250);
+          const fits = [2, 3, 4, 5, 6, 8].filter(m => m !== left && left * arm / m > 60 && left * arm / m < 270);
+          return { left, arm, right: fits[Math.floor(rand(0, fits.length))], d: 285 };
+        },
+        move(s, x) { s.d = Kit.clamp(x - 360, 15, 290); },
+        nudge(s, d) { s.d = Kit.clamp(s.d + d * 1.5, 15, 290); },
+        draw(s, done) {
+          const goal = s.left * s.arm / s.right;
+          const tilt = done ? Kit.clamp((s.right * s.d - s.left * s.arm) / 6000, -0.2, 0.2) : 0;
+          g.fillStyle = SOFT; g.beginPath(); g.moveTo(360, 290); g.lineTo(315, 400); g.lineTo(405, 400); g.fill();
+          g.save(); g.translate(360, 285); g.rotate(tilt);
+          line(-305, 0, 305, 0, INK, 10);
+          if (done) line(goal, -14, goal, 14, TRUTH, 7);
+          [[-s.arm, s.left, INK], [s.d, s.right, MARK]].forEach(([x, m, color]) => {
+            const size = 34 + m * 7;
+            g.fillStyle = color; g.fillRect(x - size / 2, -size - 5, size, size);
+            label(`${m} kg`, x, -size / 2 - 5, 20, '#fff');
+          });
+          g.restore();
+        },
+        finish(s) { const goal = s.left * s.arm / s.right, e = (s.d - goal) / goal * 100; return [points(Math.abs(e), 45), Math.abs(e) < 1 ? 'Houpačka se ani nehne.' : `O ${num(Math.abs(e))} % ${e > 0 ? 'dál od středu' : 'blíž ke středu'}, než mělo být.`]; } },
+
+      { name: 'Hodiny bez čísel', task: s => `Nastavte minutovou ručičku na ${s.goal}. minutu.`,
+        setup() { let goal; do { goal = Math.floor(rand(2, 59)); } while (goal % 5 === 0); return { goal, a: 0 }; },
+        move(s, x, y) { s.a = Math.atan2(x - 360, 240 - y); },
+        nudge(s, d) { s.a += d * 0.012; },
+        minutes: s => ((s.a / (Math.PI * 2) * 60) % 60 + 60) % 60,
+        draw(s, done) {
+          disc(360, 240, 205, INK); disc(360, 240, 193, '#fffdf7');
+          line(360, 60, 360, 78, INK, 7);
+          const hand = (a, color, r) => line(360, 240, 360 + Math.sin(a) * r, 240 - Math.cos(a) * r, color, 8);
+          if (done) hand(s.goal / 30 * Math.PI, TRUTH, 180);
+          hand(s.a, MARK, 165); disc(360, 240, 11, INK);
+        },
+        finish(s) {
+          let d = Math.abs(this.minutes(s) - s.goal); d = Math.min(d, 60 - d);
+          return [points(d, 6), `Vedle o ${num(d)} minuty.`];
+        } },
+
+      { name: 'Za zdí', task: 'Čára pokračuje rovně za zdí. Kde vyjde ven?',
+        setup() {
+          const slope = rand(0.35, 0.85) * (Math.random() < 0.5 ? -1 : 1), wall = rand(170, 250);
+          const x0 = 360 - wall / 2, x1 = 360 + wall / 2;
+          return { slope, x0, x1, goal: 240 + slope * wall / 2, y: 240 };
+        },
+        move(s, x, y) { s.y = Kit.clamp(y, 15, 465); },
+        nudge(s, dx, dy) { s.y = Kit.clamp(s.y + dx + dy, 15, 465); },
+        draw(s, done) {
+          const at = x => s.goal + (x - s.x1) * s.slope;
+          line(s.x0 - 110, at(s.x0 - 110), s.x0, at(s.x0), INK, 6);
+          g.fillStyle = '#c98a6a'; g.fillRect(s.x0, 0, s.x1 - s.x0, H);
+          g.fillStyle = 'rgba(255,248,234,.4)';
+          for (let y = 0, row = 0; y < H; y += 32, row++) {
+            g.fillRect(s.x0, y, s.x1 - s.x0, 3);
+            for (let x = s.x0 + (row % 2 ? 34 : 4); x < s.x1; x += 60) g.fillRect(x, y, 3, 32);
+          }
+          if (done) line(s.x0, at(s.x0), s.x1 + 110, at(s.x1 + 110), TRUTH, 5);
+          disc(s.x1, s.y, 13, MARK);
+        },
+        finish(s) { const d = s.y - s.goal; return [points(Math.abs(d), 75), Math.abs(d) < 1.5 ? 'Jako podle pravítka.' : `Ve skutečnosti vyjde ${d > 0 ? 'výš' : 'níž'}.`]; } },
+
+      { name: 'Provázek', task: 'Natáhněte rovný provázek, aby byl stejně dlouhý jako ten zvlněný.',
+        setup() {
+          const width = rand(230, 330), height = rand(28, 62), waves = Math.round(rand(2, 4)), path = [];
+          let length = 0;
+          for (let i = 0; i <= 200; i++) {
+            path.push([60 + width * i / 200, 140 + Math.sin(i / 200 * Math.PI * 2 * waves) * height]);
+            if (i) length += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]);
+          }
+          /* Delší provázek by se na plochu nevešel. */
+          return length > 590 ? this.setup() : { path, length, mine: 70 };
+        },
+        move(s, x) { s.mine = Kit.clamp(x - 60, 10, 640); },
+        nudge(s, d) { s.mine = Kit.clamp(s.mine + d * 2, 10, 640); },
+        draw(s, done) {
+          g.strokeStyle = INK; g.lineWidth = 7; g.lineCap = g.lineJoin = 'round';
+          g.beginPath(); s.path.forEach(p => g.lineTo(...p)); g.stroke();
+          line(60, 340, 60 + s.mine, 340, MARK, 7); disc(60 + s.mine, 340, 15, MARK);
+          if (done) line(60, 390, 60 + s.length, 390, TRUTH, 7);
+        },
+        finish(s) { const v = s.mine / s.length * 100; return [points(Math.abs(v - 100), 40), `Váš provázek má ${num(v)} % správné délky.`]; } },
+
+      { name: 'V rytmu', task: 'Kruh čtyřikrát blikne. Počítejte dál a klepněte přesně na osmou dobu.', hold: true, auto: true,
+        setup: () => ({ beat: rand(620, 980), from: performance.now() + 900, ticks: 0, time: null, down: false }),
+        busy: s => performance.now() < s.from + 3 * s.beat + 250,
+        tick(s) {
+          if (s.ticks < 4 && performance.now() >= s.from + s.ticks * s.beat) { s.ticks++; Kit.tone(520, 0.08, 'triangle', 0.15); }
+        },
+        press(s) { s.time = performance.now(); s.down = true; },
+        release(s) { s.down = false; return true; },
+        draw(s, done) {
+          const since = performance.now() - s.from - (s.ticks - 1) * s.beat;
+          const lit = s.ticks > 0 && since < 160 && !done;
+          disc(360, 240, lit ? 138 : 120, lit || s.down ? MARK : '#f2a65a');
+          label(done ? '8' : s.ticks < 4 || lit ? String(s.ticks || '') : 'na osmou', 360, 240, done || s.ticks < 4 || lit ? 72 : 32, '#fff');
+        },
+        finish(s) {
+          const d = (s.time - s.from - 7 * s.beat) / 1000;
+          return [points(Math.abs(d), 0.9), Math.abs(d) < 0.02 ? 'Jako metronom.' : `O ${num(Math.abs(d), 2)} s ${d > 0 ? 'pozdě' : 'brzy'}.`];
+        } },
     ];
 
+    let deck = [], unseen = [];
     let index = 0, state = null, done = false, scores = [];
-    const round = () => ROUNDS[index];
+    const round = () => deck[index];
 
     function begin(i) {
       index = i; done = false;
       state = round().setup();
-      $('counter').textContent = `Zkouška ${i + 1} z ${ROUNDS.length}`;
+      $('counter').textContent = `Zkouška ${i + 1} z ${deck.length}`;
       $('title').textContent = round().name;
-      $('task').textContent = round().task;
+      $('task').textContent = typeof round().task === 'function' ? round().task(state) : round().task;
       $('result').textContent = '';
       $('btnOk').textContent = 'Hotovo';
       [...$('marks').children].forEach((mark, k) => { mark.className = k < i ? 'is-done' : k === i ? 'is-now' : ''; });
     }
-    function newGame() {
+    /* Krátká hra losuje osm zkoušek, nejdřív ty, které ještě nebyly. Velká projde všechny. */
+    const SHORT = 8;
+    function newGame(all) {
+      if (unseen.length < SHORT) unseen = Kit.shuffle(ROUNDS);
+      deck = all ? Kit.shuffle(ROUNDS) : unseen.splice(0, SHORT);
       scores = [];
-      $('marks').replaceChildren(...ROUNDS.map(() => document.createElement('i')));
+      $('marks').replaceChildren(...deck.map(() => document.createElement('i')));
       $('play').hidden = false; $('end').hidden = true;
       begin(0);
     }
@@ -242,7 +404,7 @@
       const [score, sentence] = round().finish(state);
       scores.push(score);
       $('result').textContent = `${score} bodů. ${sentence}`;
-      $('btnOk').textContent = index + 1 < ROUNDS.length ? 'Další' : 'Výsledek';
+      $('btnOk').textContent = index + 1 < deck.length ? 'Další' : 'Výsledek';
       Kit.tone(260 + score * 5, 0.25, 'triangle', 0.14);
       if (score >= 95) Kit.tone(1040, 0.3, 'triangle', 0.1, 0.12);
     }
@@ -256,12 +418,13 @@
     }
     function showEnd() {
       const total = average();
-      Kit.best.submit('odoka', total);
+      const record = deck.length === SHORT ? 'odoka' : 'odoka-velka';
+      Kit.best.submit(record, total);
       $('play').hidden = true; $('end').hidden = false;
       $('total').textContent = total;
       $('grade').textContent = grade(total);
-      $('best').textContent = Kit.best.get('odoka');
-      $('scores').replaceChildren(...ROUNDS.map((r, i) => {
+      $('best').textContent = Kit.best.get(record);
+      $('scores').replaceChildren(...deck.map((r, i) => {
         const li = document.createElement('li');
         const name = document.createElement('span'); name.textContent = r.name;
         const bar = document.createElement('div'); const fill = document.createElement('i'); fill.style.width = `${scores[i]}%`; bar.append(fill);
@@ -281,7 +444,7 @@
       if (busy()) return;
       dragging = true;
       board.setPointerCapture(event.pointerId);
-      if (round().hold) pressDown(); else round().move(state, ...at(event));
+      if (round().hold) pressDown(); else round().move(state, ...at(event), true);
     });
     board.addEventListener('pointermove', event => { if (dragging && !busy() && !round().hold) round().move(state, ...at(event)); });
     const letGo = () => { if (!dragging) return; dragging = false; if (round().hold) pressUp(); };
@@ -300,9 +463,10 @@
 
     $('btnOk').addEventListener('click', () => {
       if (!done) { confirmRound(); return; }
-      if (index + 1 < ROUNDS.length) begin(index + 1); else showEnd();
+      if (index + 1 < deck.length) begin(index + 1); else showEnd();
     });
-    $('btnAgain').addEventListener('click', newGame);
+    $('btnAgain').addEventListener('click', () => newGame(false));
+    $('btnAll').addEventListener('click', () => newGame(true));
     $('btnCopy').addEventListener('click', async () => {
       const text = `Od oka: ${average()} % (${grade(average())})\n${scores.map(s => s >= 90 ? '🟩' : s >= 60 ? '🟨' : '🟥').join('')}\nhttps://www.metonebavi.cz/games/odoka.html`;
       try { await navigator.clipboard.writeText(text); $('btnCopy').textContent = 'Zkopírováno'; }
@@ -324,11 +488,11 @@
         r.draw(state, done);
         const waiting = !done && ((r.busy && r.busy(state)) || (r.ready && !r.ready(state)));
         $('btnOk').disabled = waiting;
-        $('btnOk').style.visibility = waiting || (!done && r.name === 'Pět vteřin') ? 'hidden' : 'visible';
+        $('btnOk').style.visibility = waiting || (!done && r.auto) ? 'hidden' : 'visible';
       }
       requestAnimationFrame(frame);
     }
-    newGame();
+    newGame(false);
     requestAnimationFrame(frame);
   </script>
 </body>
