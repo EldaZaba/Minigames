@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/x-icon" href="../assets/favicon/favicon.ico" />
+  <title>Pošťák na planetce - Mě to nebaví CZ</title>
+  <meta name="description" content="3D hra zdarma v prohlížeči: oběhněte maličkou planetu, doručte dopisy a nenechte se kousnout psem." />
+  <link rel="canonical" href="https://www.metonebavi.cz/games/postak.html" />
+  <link rel="stylesheet" href="../assets/theme.css" />
+  <link rel="stylesheet" href="../assets/stage.css" />
+  <script src="../assets/theme.js" defer></script>
+  <style>
+    .letter {
+      position: absolute; left: 14px; bottom: 14px; z-index: 2; pointer-events: none;
+      width: min(290px, calc(100% - 28px)); padding: 0.8rem 1rem; border-radius: 6px;
+      background: #fdf6e3; color: #2d2418; box-shadow: 0 10px 24px rgba(0,0,0,.3);
+      line-height: 1.35;
+    }
+    .letter strong { display: block; font-size: 1.05rem; }
+    .letter span { font-size: 0.92rem; color: #6b5a45; }
+    .letter i { display: inline-block; width: 0.8em; height: 0.8em; border-radius: 3px; border: 1px solid rgba(45,36,24,.45); margin-right: 0.35em; vertical-align: -0.05em; }
+    .letter[hidden] { display: none; }
+    .stick {
+      position: absolute; z-index: 2; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%;
+      border: 2px solid rgba(255,255,255,.55); pointer-events: none;
+    }
+    .stick b {
+      position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px;
+      border-radius: 50%; background: rgba(255,255,255,.75);
+    }
+    .stick[hidden] { display: none; }
+  </style>
+</head>
+<body class="game-page stage-page">
+  <header>
+    <h1 class="hero-title">Pošťák na planetce</h1>
+    <p class="hero-subtitle">Obvod obchůzky: 75 metrů. Počet psů: příliš mnoho.</p>
+  </header>
+
+  <div class="stage" id="stage" role="application" aria-label="Pošťák na planetce, 3D hra">
+    <div class="stage-hud">
+      <div class="stage-chip">Doručeno: <span id="score">0</span></div>
+      <div class="stage-chip">Zbývá <span id="time">60</span> s</div>
+      <div class="stage-chip">Rekord: <span id="best">0</span></div>
+    </div>
+    <div class="stage-toast" id="toast" role="status"></div>
+    <div class="letter" id="letter" hidden>
+      <strong id="toName"></strong>
+      <span><i id="toColor"></i><span id="toRoof"></span></span>
+    </div>
+    <div class="stick" id="stick" hidden><b id="knob"></b></div>
+    <div class="stage-overlay" id="overlay">
+      <div class="stage-card">
+        <h2 id="cardTitle">Směna začíná</h2>
+        <p id="cardText">Žlutá šipka nad čepicí ukazuje k adresátovi. Za každý dopis dostanete čas navíc, pes vám pět sekund ukousne.</p>
+        <button class="btn" id="btnStart">Vyrazit</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage-tools">
+    <button class="btn btn-secondary" id="btnMute"></button>
+    <p class="hint">Šipky / WASD, na mobilu táhněte prstem kamkoli po scéně</p>
+  </div>
+  <a href="../games.html" class="link-back">Zpět na výběr her</a>
+
+  <script src="../assets/vendor/three.min.js"></script>
+  <script src="../assets/gamekit.js"></script>
+  <script>
+    const $ = id => document.getElementById(id);
+    const stage = $('stage');
+    const toast = Kit.toaster($('toast'));
+    const renderer = Kit.renderer(stage);
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+    const R = 12;
+    const SPEED = 5.4;            // jednotek za sekundu
+    const PEOPLE = [
+      ['paní Nováková', 'Složenka. Zase.'], ['děda Franta', 'Pletený svetr od tety'], ['Kája, 7 let', 'Odpověď od Ježíška'],
+      ['pan domácí', 'Stížnost na pana domácího'], ['slečna Bára', 'Milostný dopis, trochu zmačkaný'],
+      ['strýc Jarda', 'Katalog zahradních trpaslíků'], ['rodina Dvořákova', 'Pohled z Chorvatska z roku 2009'],
+      ['paní učitelka', '27 omluvenek'], ['starosta planetky', 'Pozvánka na jeho vlastní oslavu'],
+    ];
+    const ROOFS = [['červená střecha', '#d1402f'], ['modrá střecha', '#2f6fb5'], ['žlutá střecha', '#f0b92e'],
+      ['fialová střecha', '#8a55ad'], ['zelená střecha', '#2f8f5b'], ['bílá střecha', '#f4f1ea'],
+      ['oranžová střecha', '#ee7d2b'], ['černá střecha', '#2e3038'], ['růžová střecha', '#ec86a8']];
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#1c2a4a');
+    const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 300);
+    const sunLight = new THREE.DirectionalLight('#fff0cf', 2.6);
+    sunLight.position.set(30, 22, 14);
+    scene.add(new THREE.HemisphereLight('#dfe9ff', '#8d87b8', 1.5), sunLight);
+
+    const mats = new Map();
+    const flat = color => {
+      if (!mats.has(color)) mats.set(color, new THREE.MeshStandardMaterial({ color, roughness: 0.95, flatShading: true }));
+      return mats.get(color);
+    };
+    const part = (geo, color, x = 0, y = 0, z = 0) => {
+      const mesh = new THREE.Mesh(geo, typeof color === 'string' ? flat(color) : color);
+      mesh.position.set(x, y, z);
+      return mesh;
+    };
+    const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+
+    /* Postaví objekt na povrch: osa Y míří od středu planetky, osa Z dopředu. */
+    const basis = new THREE.Matrix4();
+    function stand(object, up, forward, lift = 0) {
+      const f = forward.clone().addScaledVector(up, -forward.dot(up)).normalize();
+      const right = V().crossVectors(up, f);
+      basis.makeBasis(right, up, f);
+      object.quaternion.setFromRotationMatrix(basis);
+      object.position.copy(up).multiplyScalar(R + lift);
+    }
+    const anyTangent = up => {
+      const t = V().crossVectors(up, Math.abs(up.y) < 0.9 ? V(0, 1, 0) : V(1, 0, 0)).normalize();
+      return t.applyAxisAngle(up, Math.random() * Math.PI * 2);
+    };
+    const randomUp = () => V(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+
+    /* --- Vesmír a planetka --- */
+    {
+      const pts = [];
+      for (let i = 0; i < 700; i++) { const p = randomUp().multiplyScalar(120 + Math.random() * 60); pts.push(p.x, p.y, p.z); }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      scene.add(new THREE.Points(geo, new THREE.PointsMaterial({ color: '#dfe8ff', size: 2, sizeAttenuation: false })));
+      const sun = new THREE.Mesh(new THREE.SphereGeometry(7, 24, 16), new THREE.MeshBasicMaterial({ color: '#ffe08a' }));
+      sun.position.copy(sunLight.position).normalize().multiplyScalar(110);
+      scene.add(sun);
+      const ground = new THREE.IcosahedronGeometry(R, 12);
+      const colors = [];
+      const palette = ['#78b65a', '#83bf60', '#6faa55', '#8cc46a'].map(c => new THREE.Color(c));
+      for (let i = 0; i < ground.attributes.position.count; i += 3) {
+        const c = palette[Math.floor(Math.random() * palette.length)];
+        for (let k = 0; k < 3; k++) colors.push(c.r, c.g, c.b);
+      }
+      ground.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      scene.add(new THREE.Mesh(ground, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true })));
+    }
+
+    /* --- Domky, stromy, kytky --- */
+    const obstacles = [];         // { up, r } poloměr v jednotkách povrchu
+    const houses = [];
+    const arc = (a, b) => Math.acos(Kit.clamp(a.dot(b), -1, 1)) * R;
+    const START = V(0, 1, 0);
+    function freeSpot(gap) {
+      for (let tries = 0; tries < 900; tries++) {
+        const up = randomUp();
+        if (arc(up, START) < 3.5) continue;
+        if (obstacles.every(o => arc(o.up, up) > o.r + gap)) return up;
+      }
+      return null;
+    }
+    const windowMat = new THREE.MeshStandardMaterial({ color: '#ffdf8f', emissive: '#ffb93d', emissiveIntensity: 0.7 });
+    ROOFS.forEach(([roofName, color], i) => {
+      let gap = 6.2, up = null;
+      while (!up) { up = freeSpot(gap); gap -= 0.4; }
+      const forward = anyTangent(up);
+      const house = new THREE.Group();
+      const roof = part(new THREE.ConeGeometry(1.75, 1.25, 4), color, 0, 2.5, 0);
+      roof.rotation.y = Math.PI / 4;
+      house.add(
+        part(box(2, 2.4, 2), '#f3e6d0', 0, 0.8, 0), roof,
+        part(box(0.35, 0.9, 0.35), '#8d5a45', 0.5, 2.8, -0.4),
+        part(box(0.5, 0.95, 0.08), '#6b4630', 0, 0.45, 1.02),
+        part(box(0.42, 0.42, 0.08), windowMat, -0.62, 1.15, 1.02), part(box(0.42, 0.42, 0.08), windowMat, 0.62, 1.15, 1.02),
+        part(box(0.08, 0.42, 0.42), windowMat, 1.02, 1.15, 0), part(box(0.08, 0.42, 0.42), windowMat, -1.02, 1.15, 0),
+        part(box(0.08, 0.7, 0.08), '#6b4630', 1.1, 0.3, 1.5), part(box(0.34, 0.28, 0.5), '#f2c230', 1.1, 0.75, 1.5),
+      );
+      stand(house, up, forward);
+      scene.add(house);
+      obstacles.push({ up, r: 1.75 });
+      houses.push({ up, roofName, color, name: PEOPLE[i][0], text: PEOPLE[i][1] });
+    });
+    for (let i = 0; i < 34; i++) {
+      const up = freeSpot(1.9);
+      if (!up) break;
+      const tree = new THREE.Group();
+      const h = 0.8 + Math.random() * 0.5;
+      if (i % 3) {
+        tree.add(part(new THREE.CylinderGeometry(0.12, 0.17, h * 1.4, 6), '#7a5236', 0, h * 0.5, 0),
+          part(new THREE.IcosahedronGeometry(0.62 + Math.random() * 0.25, 0), i % 2 ? '#3f8a4c' : '#59a04a', 0, h + 0.65, 0));
+      } else {
+        tree.add(part(new THREE.CylinderGeometry(0.1, 0.14, 0.9, 6), '#7a5236', 0, 0.2, 0),
+          part(new THREE.ConeGeometry(0.75, 1.2, 7), '#2f7350', 0, 1.1, 0), part(new THREE.ConeGeometry(0.52, 1, 7), '#37825b', 0, 1.8, 0));
+      }
+      stand(tree, up, anyTangent(up));
+      scene.add(tree);
+      obstacles.push({ up, r: 0.42 });
+    }
+    for (let i = 0; i < 90; i++) {
+      const up = freeSpot(0.4);
+      if (!up) break;
+      const flower = part(new THREE.IcosahedronGeometry(0.11, 0), ['#ffd84d', '#ffffff', '#ff8fa3', '#c79bff'][i % 4]);
+      stand(flower, up, anyTangent(up), 0.08);
+      scene.add(flower);
+    }
+
+    /* --- Postavy --- */
+    function legsAndBody(parts, legs) {
+      const g = new THREE.Group();
+      g.add(...parts, ...legs);
+      g.userData.legs = legs;
+      return g;
+    }
+    const leg = (x, z, color, h, w) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(x, h, z);
+      pivot.add(part(box(w, h, w), color, 0, -h / 2, 0));
+      return pivot;
+    };
+    const postman = legsAndBody([
+      part(box(0.52, 0.6, 0.34), '#24509c', 0, 0.75, 0), part(new THREE.SphereGeometry(0.25, 10, 8), '#f0c39c', 0, 1.28, 0),
+      part(new THREE.CylinderGeometry(0.27, 0.27, 0.16, 10), '#24509c', 0, 1.46, 0), part(box(0.36, 0.05, 0.24), '#f2c230', 0, 1.4, 0.26),
+      part(box(0.2, 0.4, 0.46), '#a8683a', 0.36, 0.66, 0), part(new THREE.SphereGeometry(0.06, 6, 5), '#d98e6c', 0, 1.25, 0.26),
+    ], [leg(-0.14, 0, '#1b2c4d', 0.45, 0.18), leg(0.14, 0, '#1b2c4d', 0.45, 0.18)]);
+    const pointer = new THREE.Group();
+    {
+      const arrowMat = new THREE.MeshBasicMaterial({ color: '#ffd23f' });
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.5, 4), arrowMat);
+      tip.rotation.x = Math.PI / 2; tip.position.z = 0.42;
+      const tail = new THREE.Mesh(box(0.14, 0.1, 0.5), arrowMat);
+      pointer.add(tip, tail);
+    }
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.9, 16, 12, 1, true),
+      new THREE.MeshBasicMaterial({ color: '#ffd23f', transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }));
+    beam.visible = pointer.visible = false;
+    scene.add(postman, pointer, beam);
+
+    const makeDog = color => legsAndBody([
+      part(box(0.34, 0.32, 0.72), color, 0, 0.45, 0), part(box(0.32, 0.32, 0.32), color, 0, 0.72, 0.42),
+      part(box(0.18, 0.15, 0.2), '#2b2320', 0, 0.66, 0.64), part(box(0.08, 0.2, 0.1), '#2b2320', -0.17, 0.86, 0.38),
+      part(box(0.08, 0.2, 0.1), '#2b2320', 0.17, 0.86, 0.38), part(box(0.08, 0.32, 0.08), color, 0, 0.72, -0.38),
+    ], [leg(-0.12, 0.25, color, 0.3, 0.1), leg(0.12, -0.25, color, 0.3, 0.1), leg(0.12, 0.25, color, 0.3, 0.1), leg(-0.12, -0.25, color, 0.3, 0.1)]);
+
+    const walker = (mesh, up) => ({ mesh, up: up.clone(), forward: anyTangent(up), stride: 0, r: 0.35 });
+    const player = walker(postman, START);
+    let dogs = [];
+
+    /* Posune chodce po povrchu a odstrčí ho od překážek. */
+    function walk(w, distance) {
+      const axis = V().crossVectors(w.up, w.forward).normalize();
+      w.up.applyAxisAngle(axis, distance / R).normalize();
+      obstacles.forEach(o => {
+        const gap = o.r + w.r - arc(o.up, w.up);
+        if (gap <= 0) return;
+        const away = V().crossVectors(o.up, w.up);
+        if (away.lengthSq() < 1e-9) return;
+        w.up.applyAxisAngle(away.normalize(), gap / R).normalize();
+        w.blocked = true;
+      });
+      w.forward.addScaledVector(w.up, -w.forward.dot(w.up)).normalize();
+      w.stride += distance * 3.2;
+    }
+    function pose(w, moving) {
+      stand(w.mesh, w.up, w.forward, moving ? Math.abs(Math.sin(w.stride)) * 0.07 : 0);
+      w.mesh.userData.legs.forEach((l, i) => { l.rotation.x = moving ? Math.sin(w.stride + (i % 2) * Math.PI) * 0.75 : 0; });
+    }
+    const towards = (from, to) => to.clone().addScaledVector(from, -to.dot(from)).normalize();
+    function turnTo(w, dir, amount) {
+      const side = V().crossVectors(w.forward, dir).dot(w.up);
+      const angle = Math.atan2(side, w.forward.dot(dir));
+      w.forward.applyAxisAngle(w.up, Kit.clamp(angle, -amount, amount));
+    }
+
+    /* --- Hra --- */
+    let state = 'ready';
+    let score = 0, time = 60, goal = null, shield = 0;
+
+    function addDog() {
+      let up;
+      do { up = randomUp(); } while (arc(up, player.up) < 12 || obstacles.some(o => arc(o.up, up) < o.r + 0.6));
+      const dog = walker(makeDog(['#8a5a34', '#d8b37c', '#4a4340', '#c97b3f'][dogs.length % 4]), up);
+      dog.wait = 0; dog.chase = false;
+      scene.add(dog.mesh);
+      dogs.push(dog);
+    }
+
+    function nextLetter() {
+      const options = houses.filter(h => h !== goal && arc(h.up, player.up) > 7);
+      goal = options[Math.floor(Math.random() * options.length)];
+      $('toName').textContent = `Pro: ${goal.name}`;
+      $('toRoof').textContent = `${goal.roofName}. ${goal.text}`;
+      $('toColor').style.background = goal.color;
+      stand(beam, goal.up, anyTangent(goal.up), 8);
+    }
+
+    function start() {
+      dogs.forEach(d => scene.remove(d.mesh));
+      dogs = [];
+      score = 0; time = 60; shield = 0; goal = null;
+      player.up.copy(START); player.forward.copy(anyTangent(START));
+      addDog(); addDog();
+      nextLetter();
+      state = 'play';
+      $('overlay').hidden = true;
+      $('letter').hidden = false;
+      beam.visible = pointer.visible = true;
+      hud();
+    }
+
+    function hud() {
+      $('score').textContent = score;
+      $('time').textContent = Math.max(0, Math.ceil(time));
+      $('best').textContent = Kit.best.get('postak');
+    }
+
+    function finish() {
+      state = 'over';
+      const record = Kit.best.submit('postak', score);
+      Kit.chord([392, 330, 262]);
+      $('cardTitle').textContent = record ? `Rekord: ${score}` : 'Konec směny';
+      $('cardText').textContent = score === 0
+        ? 'Nedoručili jste ani jeden dopis. Adresátům jste nechali lístek, že nebyli doma.'
+        : `Doručené dopisy: ${score}. ` + (score < 6 ? 'Zbytek se prý někde našel.' : score < 12 ? 'Vedení pošty uznale pokývalo.' : 'Vaše podobizna bude na známce.');
+      $('btnStart').textContent = 'Další směna';
+      $('overlay').hidden = false;
+      $('letter').hidden = true;
+      beam.visible = pointer.visible = false;
+      hud();
+    }
+
+    /* --- Ovládání --- */
+    const keys = new Set();
+    const MAP = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
+    document.addEventListener('keydown', event => {
+      if (!MAP[event.code] || event.target.closest('select')) return;
+      event.preventDefault();
+      keys.add(MAP[event.code]);
+    });
+    document.addEventListener('keyup', event => keys.delete(MAP[event.code]));
+    window.addEventListener('blur', () => keys.clear());
+    let stick = null;
+    stage.addEventListener('pointerdown', event => {
+      if (event.target.closest('.stage-overlay') || state !== 'play') return;
+      const box = stage.getBoundingClientRect();
+      stick = { id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, dy: 0 };
+      $('stick').style.left = `${event.clientX - box.left}px`;
+      $('stick').style.top = `${event.clientY - box.top}px`;
+      $('knob').style.transform = '';
+      $('stick').hidden = false;
+      stage.setPointerCapture(event.pointerId);
+    });
+    stage.addEventListener('pointermove', event => {
+      if (!stick || stick.id !== event.pointerId) return;
+      const dx = event.clientX - stick.x, dy = event.clientY - stick.y;
+      const k = Math.min(1, 50 / (Math.hypot(dx, dy) || 1));
+      stick.dx = dx * k / 50; stick.dy = dy * k / 50;
+      $('knob').style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+    });
+    const release = () => { stick = null; $('stick').hidden = true; };
+    stage.addEventListener('pointerup', release);
+    stage.addEventListener('pointercancel', release);
+
+    function input() {
+      let turn = (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0);
+      let go = (keys.has('up') ? 1 : 0) - (keys.has('down') ? 0.5 : 0);
+      if (stick) {
+        const force = Math.hypot(stick.dx, stick.dy);
+        if (force > 0.2) {
+          /* Tah kamkoli = běh tím směrem vůči kameře. */
+          turn = Kit.clamp(Math.atan2(stick.dx, -stick.dy) / 0.9, -1.4, 1.4);
+          go = force * (Math.abs(turn) > 1.2 ? 0.45 : 1);
+        }
+      }
+      return { turn, go };
+    }
+
+    function updatePlay(dt) {
+      const { turn, go } = input();
+      player.forward.applyAxisAngle(player.up, -turn * 2.6 * dt);
+      walk(player, go * SPEED * dt);
+      pose(player, Math.abs(go) > 0.05);
+      shield = Math.max(0, shield - dt);
+      postman.visible = shield === 0 || Math.floor(shield * 10) % 2 === 0;
+
+      dogs.forEach(dog => {
+        const gap = arc(dog.up, player.up);
+        if (dog.wait > 0) { dog.wait -= dt; pose(dog, false); return; }
+        const sees = gap < 6.5 && shield === 0;
+        if (sees && !dog.chase) { Kit.tone(320, 0.08, 'square', 0.07); Kit.tone(260, 0.1, 'square', 0.07, 0.12); }
+        dog.chase = sees;
+        dog.blocked = false;
+        if (sees) turnTo(dog, towards(dog.up, player.up), 3 * dt);
+        else dog.forward.applyAxisAngle(dog.up, Math.sin(performance.now() / 900 + dog.stride * 0.1) * dt);
+        const pace = sees ? SPEED * Math.min(0.94, 0.74 + score * 0.012) : 1.8;
+        walk(dog, pace * dt);
+        if (dog.blocked) dog.forward.applyAxisAngle(dog.up, 2.4 * dt);
+        pose(dog, true);
+        if (sees && gap < 0.85) {
+          time -= 5; shield = 2.5; dog.wait = 3;
+          Kit.tone(120, 0.25, 'sawtooth', 0.12);
+          toast('Kousnul vás pes. −5 s', 1500);
+        }
+      });
+
+      const distance = arc(player.up, goal.up);
+      const dir = towards(player.up, goal.up);
+      stand(pointer, player.up, dir, 2.25 + Math.sin(performance.now() / 200) * 0.08);
+      if (distance < 2.75) {
+        score++;
+        const bonus = Math.max(5, 11 - score * 0.35);
+        time += bonus;
+        Kit.chord([660, 880, 1100]);
+        toast(`Doručeno. +${Math.round(bonus)} s`, 1300);
+        if (score % 4 === 0 && dogs.length < 7) addDog();
+        nextLetter();
+      }
+      time -= dt;
+      hud();
+      if (time <= 0) finish();
+    }
+
+    const camPos = V(0, R + 6, 12), camUp = V(0, 1, 0), look = V();
+    function updateCamera(dt) {
+      const follow = state === 'play';
+      const wanted = follow
+        ? player.up.clone().multiplyScalar(R + 5.4).addScaledVector(player.forward, -7)
+        : player.up.clone().multiplyScalar(R + 13).addScaledVector(player.forward, -24);
+      const k = 1 - Math.exp(-dt * (follow ? 5 : 1.6));
+      camPos.lerp(wanted, k);
+      camUp.lerp(player.up, k).normalize();
+      look.lerp(follow ? player.up.clone().multiplyScalar(R + 1).addScaledVector(player.forward, 2.5) : V(), k);
+      camera.position.copy(camPos);
+      camera.up.copy(camUp);
+      camera.lookAt(look);
+    }
+
+    let prev = performance.now();
+    function frame(now) {
+      const dt = Math.min(0.05, (now - prev) / 1000);
+      prev = now;
+      if (state === 'play') updatePlay(dt);
+      else {
+        player.forward.applyAxisAngle(player.up, dt * 0.15);
+        postman.visible = true;
+        walk(player, dt * 1.2);
+        pose(player, true);
+      }
+      beam.material.opacity = 0.22 + Math.sin(now / 250) * 0.07;
+      updateCamera(dt);
+      renderer.render(scene, camera);
+      requestAnimationFrame(frame);
+    }
+
+    Kit.onResize(stage, (w, h) => {
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.fov = w < h ? 66 : 52;
+      camera.updateProjectionMatrix();
+    });
+    Kit.muteButton($('btnMute'));
+    $('btnStart').addEventListener('click', event => { event.currentTarget.blur(); start(); });
+    hud();
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
